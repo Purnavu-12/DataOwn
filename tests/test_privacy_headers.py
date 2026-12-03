@@ -89,3 +89,14 @@ def test_old_policy_cache_entry_is_a_miss(tmp_path: Path) -> None:
         f.rename(f.with_name(f.name.replace(POLICY_VERSION, "privacy-v3")))
 
     assert analyze_sources(root, output_root=out).cache_hits == 0
+
+
+def test_decimal_comma_finding_uses_safe_column_names(tmp_path: Path) -> None:
+    root = tmp_path / "d"
+    root.mkdir()
+    (root / "h.csv").write_text("Jane Doe;John Smith;42\n1,5;2,5;3\n4,5;5,5;6\n", encoding="utf-8")
+
+    r = analyze_sources(root, output_root=tmp_path / "out")
+
+    for t in _texts(r.run_dir):
+        assert "Jane Doe" not in t and "John Smith" not in t
