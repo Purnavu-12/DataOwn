@@ -127,6 +127,14 @@ class RunStore(GuardedDir):
             return cls(run_dir, run_id)
         raise FileExistsError(f"could not allocate a unique run directory under {reports}")
 
+    def remove_scratch(self, name: str) -> None:
+        """Delete a scratch folder of this run (sandbox spill, sheet exports)."""
+        import shutil
+
+        target = self.resolve_inside(name)
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+
     def append_event(self, event_type: str, **data: Any) -> None:
         """Append one event line to ``events.jsonl``. Events are never rewritten."""
         record = {"seq": self._event_seq, "at": utc_now_iso(), "type": event_type, "data": data}

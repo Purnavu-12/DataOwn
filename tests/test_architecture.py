@@ -15,7 +15,7 @@ ALLOWED: dict[str, set[str]] = {
     "storage": {"domain", "storage"},
     "ingest": {"domain"},
     "lineage": {"domain"},
-    "reporting": {"domain"},
+    "reporting": {"domain", "reporting"},
     "privacy": {"domain"},
     "pipeline": {"domain", "pipeline", "privacy"},
     "analytics": {"domain", "privacy"},
@@ -84,12 +84,8 @@ def _writes(path: Path) -> list[str]:
         fn = node.func
         name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
         receiver = getattr(fn.value, "id", "") if isinstance(fn, ast.Attribute) else ""
-        is_str_replace = (
-            name == "replace"
-            and bool(node.args)
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)
-        )
+        # Path.replace(target) takes one argument; str.replace(old, new) takes two or more.
+        is_str_replace = name == "replace" and len(node.args) >= 2
         if name in WRITE_CALLS and receiver not in GUARDED and not is_str_replace:
             found.append(f"{name}() line {node.lineno}")
         if name == "open" and any(

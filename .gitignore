@@ -37,3 +37,6 @@ Thumbs.db
 
 # Local packaging smoke tests
 .smoke/
+
+# Local agent scratch scripts
+.scratch/

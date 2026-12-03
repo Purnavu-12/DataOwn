@@ -1,22 +1,33 @@
 """Batch analysts. Each sees one batch and hands back findings that cite its packets.
 
-``DeterministicAnalyst`` is the default and needs no model. External analyses
-(coding-agent sub-agents over MCP) go through ``validate_external`` and must cite
-only packets of the batch they were given.
+``analyze_batch`` is the deterministic analyst and needs no model. Its checks:
+
+- tables: size; columns that are mostly empty; sensitive columns; likely identifiers;
+  dominant values; numeric range; outliers outside the 1.5 x IQR fences; skew;
+- time: months missing between the first and last month; a last month far below the
+  median month (often a partial month or a pipeline gap);
+- correlations: column pairs with |r| >= 0.8;
+- documents: size; identifiers found and redacted; little or no extractable text.
+
+External analyses (coding-agent sub-agents, or a local model) go through
+``validate_external`` and must cite only packets of the batch they were given.
 """
 
 from __future__ import annotations
 
 import hashlib
+from statistics import median
 from typing import Any
 
 from dataown.domain.canonical import canonical_json
 from dataown.domain.models import Confidence, Finding
 from dataown.pipeline.packets import Batch
 
-ANALYST = "deterministic-v1"
+ANALYST = "deterministic-v2"
 NULL_RATE_WARN = 0.2
 DOMINANT_SHARE = 0.5
+OUTLIER_SHARE = 0.01
+STRONG_R = 0.8
 MAX_CLAIM_CHARS = 500
 MAX_FINDINGS_PER_BATCH = 20
 
@@ -26,91 +37,118 @@ def finding_id(claim: str, evidence: tuple[str, ...]) -> str:
     return "fnd:" + hashlib.sha256(raw).hexdigest()[:16]
 
 
-def _finding(
-    claim: str, confidence: Confidence, severity: int, pid: str, analyst: str = ANALYST
-) -> Finding:
-    return Finding(
-        id=finding_id(claim, (pid,)),
-        claim=claim,
-        confidence=confidence,
-        severity=severity,
-        evidence=(pid,),
-        analyst=analyst,
-    )
+def _finding(claim: str, confidence: Confidence, severity: int, pid: str) -> Finding:
+    return Finding(id=finding_id(claim, (pid,)), claim=claim, confidence=confidence,
+                   severity=severity, evidence=(pid,), analyst=ANALYST)
+
+
+def _fmt(x: float) -> str:
+    return f"{x:,.4g}"
+
+
+def _months_between(first: str, last: str) -> int:
+    y1, m1 = map(int, first.split("-"))
+    y2, m2 = map(int, last.split("-"))
+    return (y2 - y1) * 12 + (m2 - m1) + 1
+
+
+def _column(d: dict[str, Any], pid: str) -> list[Finding]:
+    out: list[Finding] = []
+    M, I = Confidence.MEASURED, Confidence.INFERRED  # noqa: N806
+    rows, nulls, col, src = d["rows"], d["nulls"], d["column"], d["source"]
+    name = f"{src}.{col}"
+    non_null = rows - nulls
+    if rows and nulls / rows >= NULL_RATE_WARN:
+        out.append(_finding(f"{name} is {nulls / rows:.0%} empty ({nulls:,} of {rows:,} rows).",
+                            M, 2, pid))
+    if "sensitive" in d:
+        out.append(_finding(f"{name} looks sensitive ({d['sensitive']}); its values were withheld.",
+                            I, 1, pid))
+        return out
+    if non_null >= 2 and d["distinct"] >= non_null and nulls == 0 and not d.get("monthly"):
+        out.append(_finding(f"{name} has a distinct value in every row; it is likely an identifier.",
+                            I, 0, pid))
+    top = d.get("top") or []
+    if top and non_null >= 4 and top[0][1] / non_null >= DOMINANT_SHARE and d["distinct"] > 1:
+        out.append(_finding(f"{name}: '{top[0][0]}' accounts for {top[0][1] / non_null:.0%}"
+                            " of non-empty values.", M, 1, pid))
+    q = d.get("quantiles")
+    if d.get("mean") is not None:
+        median_txt = f", median {_fmt(q[1])}" if q else ""
+        out.append(_finding(f"{name} ranges from {d['min']} to {d['max']} (mean {_fmt(d['mean'])}"
+                            f"{median_txt}).", M, 0, pid))
+    if q and d.get("outliers"):
+        n = d["outliers"]
+        iqr = q[2] - q[0]
+        if n >= 3 or n / max(non_null, 1) >= OUTLIER_SHARE:
+            out.append(_finding(
+                f"{name} has {n:,} value(s) ({n / max(non_null, 1):.1%}) outside the typical range"
+                f" [{_fmt(q[0] - 1.5 * iqr)}, {_fmt(q[2] + 1.5 * iqr)}].", M, 2, pid))
+    sd = d.get("stddev")
+    if q and sd and d.get("mean") is not None and abs(d["mean"] - q[1]) > 0.5 * sd:
+        side = "right" if d["mean"] > q[1] else "left"
+        out.append(_finding(f"{name} is {side}-skewed: mean {_fmt(d['mean'])} vs median"
+                            f" {_fmt(q[1])}.", M, 1, pid))
+    months = d.get("monthly") or []
+    if len(months) >= 2:
+        span = _months_between(months[0][0], months[-1][0])
+        missing = span - len(months)
+        if missing > 0:
+            out.append(_finding(f"{name} has no rows in {missing} of {span} months between"
+                                f" {months[0][0]} and {months[-1][0]}.", M, 2, pid))
+        if len(months) >= 4:
+            typical = median(c for _, c in months[:-1])
+            last_month, last = months[-1]
+            if typical and last < 0.5 * typical:
+                out.append(_finding(f"{name}: {last_month} has {last:,} rows, under half the"
+                                    f" typical month ({_fmt(typical)}); it may be incomplete.",
+                                    I, 1, pid))
+    return out
+
+
+def _document(d: dict[str, Any], pid: str) -> list[Finding]:
+    out = []
+    pages = d.get("pages")
+    size = f"{pages} pages, " if pages else ""
+    out.append(_finding(f"{d['source']} ({d['format']}) has {size}{d['words']:,} words in"
+                        f" {d['sections']} section(s).", Confidence.EXTRACTED, 0, pid))
+    redacted = sum(d.get("redactions", {}).values())
+    if redacted:
+        kinds = ", ".join(f"{n} {k}" for k, n in sorted(d["redactions"].items()))
+        out.append(_finding(f"{d['source']} contains personal identifiers ({kinds});"
+                            " they were redacted.", Confidence.MEASURED, 1, pid))
+    if pages and d["words"] < 20 * pages:
+        out.append(_finding(f"{d['source']} has little extractable text ({d['words']} words over"
+                            f" {pages} pages); it may be scanned. OCR is not supported.",
+                            Confidence.INFERRED, 2, pid))
+    return out
 
 
 def analyze_batch(batch: Batch) -> list[Finding]:
     findings: list[Finding] = []
     for p in batch.packets:
         d: dict[str, Any] = p.payload
-        if d["kind"] == "source":
-            findings.append(
-                _finding(
-                    f"{d['source']} ({d['format']}) has {d['rows']:,} rows"
-                    f" and {d['columns']} columns.",
-                    Confidence.MEASURED,
-                    0,
-                    p.id,
-                )
-            )
-            continue
-        rows, nulls, col, src = d["rows"], d["nulls"], d["column"], d["source"]
-        non_null = rows - nulls
-        if rows and nulls / rows >= NULL_RATE_WARN:
-            findings.append(
-                _finding(
-                    f"{src}.{col} is {nulls / rows:.0%} empty ({nulls:,} of {rows:,} rows).",
-                    Confidence.MEASURED,
-                    2,
-                    p.id,
-                )
-            )
-        if "sensitive" in d:
-            findings.append(
-                _finding(
-                    f"{src}.{col} looks sensitive ({d['sensitive']}); its values were withheld.",
-                    Confidence.INFERRED,
-                    1,
-                    p.id,
-                )
-            )
-            continue
-        if non_null >= 2 and d["distinct"] >= non_null and nulls == 0:
-            findings.append(
-                _finding(
-                    f"{src}.{col} has a distinct value in every row; it is likely an identifier.",
-                    Confidence.INFERRED,
-                    0,
-                    p.id,
-                )
-            )
-        top = d.get("top") or []
-        if top and non_null >= 4 and top[0][1] / non_null >= DOMINANT_SHARE and d["distinct"] > 1:
-            findings.append(
-                _finding(
-                    f"{src}.{col}: '{top[0][0]}' accounts for {top[0][1] / non_null:.0%}"
-                    f" of non-empty values.",
-                    Confidence.MEASURED,
-                    1,
-                    p.id,
-                )
-            )
-        if d.get("mean") is not None:
-            findings.append(
-                _finding(
-                    f"{src}.{col} ranges from {d['min']} to {d['max']} (mean {d['mean']:.4g}).",
-                    Confidence.MEASURED,
-                    0,
-                    p.id,
-                )
-            )
+        kind = d["kind"]
+        if kind == "table":
+            findings.append(_finding(
+                f"{d['source']} ({d['format']}) has {d['rows']:,} rows"
+                f" and {d['columns']} columns.", Confidence.MEASURED, 0, p.id))
+        elif kind == "column":
+            findings += _column(d, p.id)
+        elif kind == "correlations":
+            for a, b, r in d["pairs"]:
+                if abs(r) >= STRONG_R:
+                    direction = "rise together" if r > 0 else "move in opposite directions"
+                    findings.append(_finding(
+                        f"{d['source']}.{a} and {d['source']}.{b} {direction} (r = {r:.2f}).",
+                        Confidence.MEASURED, 1, p.id))
+        elif kind == "document":
+            findings += _document(d, p.id)
     return findings
 
 
 def validate_external(
-    batch: Batch,
-    raw: list[dict[str, Any]],
-    analyst: str,
+    batch: Batch, raw: list[dict[str, Any]], analyst: str
 ) -> tuple[list[Finding], list[str]]:
     """Accept only well-formed findings that cite packets from this batch."""
     allowed = {p.id for p in batch.packets}
@@ -120,6 +158,9 @@ def validate_external(
         problems.append(f"too many findings ({len(raw)} > {MAX_FINDINGS_PER_BATCH})")
         raw = raw[:MAX_FINDINGS_PER_BATCH]
     for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            problems.append(f"finding {i}: not an object")
+            continue
         claim = str(item.get("claim", "")).strip()
         evidence = tuple(str(e) for e in item.get("evidence") or ())
         if not claim or len(claim) > MAX_CLAIM_CHARS:
@@ -129,21 +170,12 @@ def validate_external(
             problems.append(f"finding {i}: evidence must cite packets of batch {batch.id}")
             continue
         severity = item.get("severity", 1)
-        if not isinstance(severity, int) or not 0 <= severity <= 3:
+        if not isinstance(severity, int) or isinstance(severity, bool) or not 0 <= severity <= 3:
             problems.append(f"finding {i}: severity must be an integer 0-3")
             continue
         # Model output is never MEASURED: only deterministic code measures.
-        level = (
-            Confidence.AMBIGUOUS if item.get("confidence") == "AMBIGUOUS" else Confidence.INFERRED
-        )
-        accepted.append(
-            Finding(
-                id=finding_id(claim, evidence),
-                claim=claim,
-                confidence=level,
-                severity=severity,
-                evidence=evidence,
-                analyst=analyst,
-            )
-        )
+        level = (Confidence.AMBIGUOUS if item.get("confidence") == "AMBIGUOUS"
+                 else Confidence.INFERRED)
+        accepted.append(Finding(id=finding_id(claim, evidence), claim=claim, confidence=level,
+                                severity=severity, evidence=evidence, analyst=analyst))
     return accepted, problems

@@ -1,12 +1,21 @@
-"""Agent-readable Markdown reports for committed runs."""
+"""Agent-readable Markdown reports. Local artifacts: they name files by real path.
+
+The portable, shareable report is ``report.html``, which uses aliases by default.
+"""
 
 from __future__ import annotations
 
 from collections import Counter
 
-from dataown.domain.models import Finding, LineageGraph, SourceAsset, SourceProfile
+from dataown.domain.models import (
+    DocumentProfile,
+    Finding,
+    LineageGraph,
+    SourceAsset,
+    SourceProfile,
+)
 
-_SEVERITY = {0: "info", 1: "note", 2: "warning", 3: "critical"}
+SEVERITY = {0: "info", 1: "note", 2: "warning", 3: "critical"}
 
 
 def _escape(cell: object) -> str:
@@ -69,7 +78,8 @@ def render_analysis_report(
     run_id: str,
     report_root: str,
     assets: list[SourceAsset],
-    profiles: dict[str, SourceProfile],
+    tables: dict[str, SourceProfile],
+    documents: dict[str, DocumentProfile],
     aliases: dict[str, str],
     quarantined: dict[str, str],
     findings: list[Finding],
@@ -79,6 +89,7 @@ def render_analysis_report(
     prior: dict[str, object] | None,
     changes: dict[str, list[str]],
     totals: dict[str, int],
+    sensitive_names: dict[str, str],
 ) -> str:
     lines = [
         "# DataOwn analysis report",
@@ -86,14 +97,17 @@ def render_analysis_report(
         f"- Run: `{run_id}`",
         f"- Report root: `{report_root}`",
         f"- Files discovered: {_counts(assets)}",
-        f"- Profiled: {len(profiles)} ({cache_hits} reused from memory),"
+        f"- Extracted: {len(aliases)} file(s) ({cache_hits} reused from memory),"
         f" quarantined: {len(quarantined)}",
-        f"- Rows covered: {totals.get('rows', 0):,}",
+        f"- Tables: {len(tables)}, rows covered: {totals.get('rows', 0):,};"
+        f" documents: {len(documents)}, words: {sum(d.words for d in documents.values()):,}",
         f"- Evidence batches: {batches} (fan-in {fan_in})",
         f"- Findings: {len(findings)}",
         "",
-        "Facts are MEASURED by sandboxed DuckDB and checked before use. Findings marked",
-        "INFERRED are interpretations. Sensitive columns keep counts only.",
+        "Table facts are MEASURED by sandboxed DuckDB and document structure is EXTRACTED in",
+        "the sandbox; both are checked before use. INFERRED findings are interpretations.",
+        "Sensitive columns keep counts only and document excerpts are redacted.",
+        "This file is local: it names files by path. Share `report.html` instead.",
         "",
         "## Findings",
         "",
@@ -103,23 +117,32 @@ def render_analysis_report(
     for f in findings:
         cites = ", ".join(f"`{e}`" for e in f.evidence)
         lines.append(
-            f"- **{_SEVERITY[f.severity]}** [{f.confidence.value}] {_escape(f.claim)}"
+            f"- **{SEVERITY[f.severity]}** [{f.confidence.value}] {_escape(f.claim)}"
             f" (evidence {cites})"
         )
-    lines += [
-        "",
-        "## Sources",
-        "",
-        "| Alias | Path | Rows | Columns | Sensitive columns |",
-        "|---|---|---:|---:|---|",
-    ]
-    for path in sorted(profiles):
-        p = profiles[path]
-        sens = ", ".join(c.name for c in p.columns if c.sensitive) or "none"
-        lines.append(
-            f"| {aliases[path]} | {_escape(path)} | {p.row_count:,} | {len(p.columns)}"
-            f" | {_escape(sens)} |"
-        )
+    if tables:
+        lines += ["", "## Tables", "", "| Alias | Path | Sheet | Rows | Columns | Sensitive columns |",
+                  "|---|---|---|---:|---:|---|"]
+        for key in sorted(tables):
+            t = tables[key]
+            sens = ", ".join(c.name for c in t.columns if c.sensitive) or "none"
+            lines.append(
+                f"| {aliases[t.path]} | {_escape(t.path)} | {_escape(t.sheet or '')}"
+                f" | {t.row_count:,} | {len(t.columns)} | {_escape(sens)} |"
+            )
+    if documents:
+        lines += ["", "## Documents", "", "| Alias | Path | Pages | Words | Sections | Redacted |",
+                  "|---|---|---:|---:|---:|---:|"]
+        for path in sorted(documents):
+            d = documents[path]
+            lines.append(
+                f"| {aliases[path]} | {_escape(path)} | {d.pages if d.pages is not None else ''}"
+                f" | {d.words:,} | {len(d.sections)} | {sum(d.redactions.values())} |"
+            )
+    if sensitive_names:
+        lines += ["", "## File names that may identify people", "",
+                  "These names are replaced by aliases in `report.html` and model batches.", ""]
+        lines += [f"- `{_escape(p)}`: {_escape(r)}" for p, r in sorted(sensitive_names.items())]
     if quarantined:
         lines += ["", "## Quarantined", ""]
         lines += [f"- `{_escape(p)}`: {_escape(r)}" for p, r in sorted(quarantined.items())]

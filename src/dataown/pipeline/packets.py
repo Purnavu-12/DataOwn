@@ -1,10 +1,11 @@
 """Evidence packets and batch partitioning (math/hierarchical-batching.md).
 
-A packet is the smallest unit any analyst sees: one column profile or one source
-summary, with the source referred to by alias. Packets are partitioned into
-batches of at most ``fan_in`` (5 or 10) and at most ``token_budget`` estimated
-tokens. A packet larger than the budget gets a batch of its own and is flagged;
-evidence is never truncated.
+A packet is the smallest unit any analyst sees: a table or column summary, a
+correlation set, a document summary or one redacted document section. Sources are
+named by alias, never by file name. Packets are partitioned into batches of at
+most ``fan_in`` (5 or 10) and at most ``token_budget`` estimated tokens. A packet
+larger than the budget gets a batch of its own and is flagged; evidence is never
+truncated.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from dataown.domain.canonical import canonical_json
-from dataown.domain.models import SourceProfile
+from dataown.domain.models import DocumentProfile, SourceProfile
 
 ALLOWED_FAN_IN = (5, 10)
 DEFAULT_TOKEN_BUDGET = 2000
@@ -28,7 +29,7 @@ def estimate_tokens(payload: dict[str, Any]) -> int:
 @dataclass(frozen=True)
 class Packet:
     id: str
-    source_path: str
+    source_path: str  # the fact key the packet derives from (file, or file#sheet)
     payload: dict[str, Any]
 
     @property
@@ -51,19 +52,24 @@ def _pid(payload: dict[str, Any]) -> str:
     return "pkt:" + hashlib.sha256(canonical_json(payload)).hexdigest()[:16]
 
 
-def packets_for(profile: SourceProfile, alias: str) -> list[Packet]:
-    """Model-safe packets: no file name, no values from sensitive columns."""
-    source = {
-        "kind": "source",
+def _round(x: float | None) -> float | None:
+    return None if x is None else float(f"{x:.6g}")
+
+
+def packets_for(profile: SourceProfile, alias: str, key: str | None = None) -> list[Packet]:
+    """Model-safe packets for one table: no file name, no values from sensitive columns."""
+    key = key or profile.path
+    table: dict[str, Any] = {
+        "kind": "table",
         "source": alias,
         "format": profile.format,
         "rows": profile.row_count,
         "columns": len(profile.columns),
         "content": profile.sha256[:16],
     }
-    out = [Packet(_pid(source), profile.path, source)]
+    out = [Packet(_pid(table), key, table)]
     for c in profile.columns:
-        payload: dict[str, Any] = {
+        p: dict[str, Any] = {
             "kind": "column",
             "source": alias,
             "content": profile.sha256[:16],
@@ -74,19 +80,42 @@ def packets_for(profile: SourceProfile, alias: str) -> list[Packet]:
             "distinct": c.distinct_approx,
         }
         if c.sensitive:
-            payload["sensitive"] = c.sensitive_reason
+            p["sensitive"] = c.sensitive_reason
         else:
-            payload.update(
-                {"min": c.min, "max": c.max, "mean": c.mean, "top": [list(t) for t in c.top_values]}
-            )
-        out.append(Packet(_pid(payload), profile.path, payload))
+            p.update({"min": c.min, "max": c.max, "mean": _round(c.mean),
+                      "top": [list(t) for t in c.top_values]})
+            if c.quantiles is not None:
+                p["quantiles"] = [_round(q) for q in c.quantiles]
+                p["stddev"] = _round(c.stddev)
+                p["outliers"] = c.outliers
+            if c.histogram:
+                p["histogram"] = [n for _, _, n in c.histogram]
+            if c.monthly:
+                p["monthly"] = [list(m) for m in c.monthly]
+        out.append(Packet(_pid(p), key, p))
+    if profile.correlations:
+        corr = {"kind": "correlations", "source": alias, "content": profile.sha256[:16],
+                "pairs": [[r.a, r.b, _round(r.r)] for r in profile.correlations]}
+        out.append(Packet(_pid(corr), key, corr))
+    return out
+
+
+def document_packets(doc: DocumentProfile, alias: str) -> list[Packet]:
+    """A summary packet plus one packet per redacted section."""
+    summary = {"kind": "document", "source": alias, "format": doc.format, "pages": doc.pages,
+               "words": doc.words, "sections": len(doc.sections) + doc.sections_truncated,
+               "redactions": dict(sorted(doc.redactions.items())), "content": doc.sha256[:16]}
+    out = [Packet(_pid(summary), doc.path, summary)]
+    for s in doc.sections:
+        p = {"kind": "section", "source": alias, "content": doc.sha256[:16],
+             "locator": s.locator, "heading": s.heading, "words": s.words,
+             "numbers": s.numbers, "excerpt": s.excerpt}
+        out.append(Packet(_pid(p), doc.path, p))
     return out
 
 
 def partition(
-    packets: list[Packet],
-    fan_in: int,
-    token_budget: int = DEFAULT_TOKEN_BUDGET,
+    packets: list[Packet], fan_in: int, token_budget: int = DEFAULT_TOKEN_BUDGET
 ) -> list[Batch]:
     if fan_in not in ALLOWED_FAN_IN:
         raise ValueError(f"fan_in must be one of {ALLOWED_FAN_IN}, got {fan_in}")

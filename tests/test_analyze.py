@@ -84,7 +84,7 @@ def test_memory_reuses_profiles_and_cites_the_previous_root(data_dir: Path, tmp_
     second = analyze_sources(data_dir, output_root=out)
 
     assert first.cache_hits == 0
-    assert second.cache_hits == 2
+    assert second.cache_hits == 3  # orders.csv, items.json and readme.md
     assert second.prior_root == first.report_root
     assert [f.id for f in second.findings] == [f.id for f in first.findings]
     graph = json.loads((second.run_dir / "graph.json").read_text(encoding="utf-8"))
@@ -98,7 +98,7 @@ def test_changed_file_is_reprofiled_and_reported(data_dir: Path, tmp_path: Path)
 
     r = analyze_sources(data_dir, output_root=out)
 
-    assert r.cache_hits == 1  # items.json only
+    assert r.cache_hits == 2  # items.json and readme.md
     assert "- Modified: orders.csv" in (r.run_dir / "REPORT.md").read_text(encoding="utf-8")
 
 
@@ -107,12 +107,13 @@ def test_corrupted_memory_is_ignored_not_trusted(data_dir: Path, tmp_path: Path)
     analyze_sources(data_dir, output_root=out)
     for cached in (out / "Report-DataOwn" / "memory" / "profile-cache").glob("*.json"):
         data = json.loads(cached.read_text(encoding="utf-8"))
-        data["profile"]["row_count"] = 999_999
+        for table in data.get("profiles", []):
+            table["row_count"] = 999_999
         cached.write_text(json.dumps(data), encoding="utf-8")
 
     r = analyze_sources(data_dir, output_root=out)
 
-    assert r.cache_hits == 0
+    assert r.cache_hits == 1  # only the untouched document entry is reused
     assert not any("999,999" in f.claim for f in r.findings)
     assert MemoryStore(out).last_run(data_dir) is not None
 
@@ -138,3 +139,51 @@ def test_partition_never_exceeds_limits_or_drops_packets(sizes: list[int], fan_i
 def test_fan_in_must_be_five_or_ten() -> None:
     with pytest.raises(ValueError):
         partition([], 7)
+
+
+def test_sandbox_scratch_is_removed_after_extraction(data_dir: Path, tmp_path: Path) -> None:
+    """Spill files and sheet exports are copies of user data; none may remain."""
+    r = analyze_sources(data_dir, output_root=tmp_path / "out")
+
+    assert not (r.run_dir / "sandbox").exists()
+    assert (r.run_dir / "report.html").is_file()
+
+
+def test_documents_are_extracted_and_analyzed(data_dir: Path, tmp_path: Path) -> None:
+    (data_dir / "memo.md").write_text(
+        "# Results\nRevenue grew.\n\n# Contact\nWrite to ceo@example.com.\n", encoding="utf-8"
+    )
+
+    r = analyze_sources(data_dir, output_root=tmp_path / "out")
+
+    claims = " ".join(f.claim for f in r.findings)
+    assert "words in 2 section(s)" in claims
+    assert "personal identifiers (1 email)" in claims
+    for f in (r.run_dir / "batches").glob("*.json"):
+        assert "ceo@example.com" not in f.read_text(encoding="utf-8")
+
+
+def test_legacy_xls_is_quarantined_with_a_clear_reason(data_dir: Path, tmp_path: Path) -> None:
+    (data_dir / "old.xls").write_bytes(b"\xd0\xcf\x11\xe0 legacy")
+
+    r = analyze_sources(data_dir, output_root=tmp_path / "out")
+
+    assert "old.xls" in r.quarantined
+    assert "save it as .xlsx" in (r.run_dir / "REPORT.md").read_text(encoding="utf-8")
+
+
+def test_outliers_and_missing_months_become_warnings(tmp_path: Path) -> None:
+    src = tmp_path / "ts"
+    src.mkdir()
+    months = ["2026-01", "2026-02", "2026-03", "2026-05", "2026-06", "2026-07"]
+    rows = ["day,amount"]
+    for i in range(60):
+        rows.append(f"{months[i % 6]}-15,{10 + i % 5}")
+    rows.append("2026-07-20,5000")
+    (src / "ts.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    r = analyze_sources(src, output_root=tmp_path / "out")
+
+    warnings = [f.claim for f in r.findings if f.severity == 2]
+    assert any("outside the typical range" in w for w in warnings)
+    assert any("no rows in 1 of 7 months" in w for w in warnings)

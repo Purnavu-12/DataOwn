@@ -116,7 +116,8 @@ def test_tampered_result_is_rejected_by_the_checker(tmp_path: Path) -> None:
     outcome = run_job(
         _job(root, "a.csv", tmp_path / "spill", assets[0].sha256 or ""), workdir=tmp_path / "spill"
     )
-    payload = dict(outcome.payload or {}, row_count=5)
+    tampered = dict((outcome.payload or {})["profile"], row_count=5)
+    payload = {"profile": tampered}
 
     profile, problems = check_profile(payload, assets[0], root / "a.csv")
 

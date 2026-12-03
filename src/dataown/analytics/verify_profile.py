@@ -1,21 +1,30 @@
 """Check a sandbox result before DataOwn acts on it.
 
-A profile enters the graph or the cache only if it parses as ``SourceProfile``,
-matches the asset it claims to describe, satisfies arithmetic invariants and,
-for CSV/TSV, agrees with an independent row count from the standard library.
+Nothing enters the graph or the cache unless it parses as the expected model,
+describes the requested file, satisfies arithmetic invariants and, where an
+independent method exists, agrees with it:
+
+- CSV/TSV: data rows recounted with Python's ``csv`` module;
+- XLSX: non-empty rows per sheet recounted with openpyxl in the parent;
+- Markdown/text: words recounted from the raw file;
+- every document: excerpts and headings re-scanned for unredacted identifiers.
 """
 
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
-from dataown.domain.models import SourceAsset, SourceProfile
+from dataown.domain.models import DocumentProfile, SourceAsset, SourceProfile
+from dataown.privacy.classify import unredacted_kinds
 
 csv.field_size_limit(64 * 1024 * 1024)
+_WORD = re.compile(r"\w+", re.UNICODE)
+_EPS = 1e-6
 
 
 def independent_row_count(path: Path, fmt: str) -> int | None:
@@ -28,30 +37,120 @@ def independent_row_count(path: Path, fmt: str) -> int | None:
     return max(records - 1, 0)
 
 
-def check_profile(
-    payload: dict[str, Any], asset: SourceAsset, source_path: Path
-) -> tuple[SourceProfile | None, list[str]]:
+def independent_sheet_rows(path: Path) -> dict[str, int]:
+    from openpyxl import load_workbook
+
+    book = load_workbook(path, read_only=True, data_only=True)
     try:
-        profile = SourceProfile.model_validate(payload)
-    except ValidationError as exc:
-        return None, [f"schema: {exc.error_count()} error(s)"]
+        counts = {}
+        for ws in book.worksheets:
+            rows = [r for r in ws.iter_rows(values_only=True)
+                    if r is not None and not all(v is None or v == "" for v in r)]
+            if rows:
+                counts[str(ws.title)] = len(rows) - 1
+        return counts
+    finally:
+        book.close()
+
+
+def _table_problems(p: SourceProfile) -> list[str]:
     problems: list[str] = []
-    if profile.path != asset.path or profile.sha256 != asset.sha256:
-        problems.append("profile does not describe the requested source")
-    names = [c.name for c in profile.columns]
+    names = [c.name for c in p.columns]
     if len(names) != len(set(names)):
         problems.append("duplicate column names")
-    for c in profile.columns:
-        non_null = profile.row_count - c.null_count
-        if c.null_count > profile.row_count:
+    for c in p.columns:
+        non_null = p.row_count - c.null_count
+        if c.null_count > p.row_count:
             problems.append(f"{c.name}: nulls exceed rows")
         if c.distinct_approx > max(non_null, 0):
             problems.append(f"{c.name}: distinct exceeds non-null rows")
         if sum(n for _, n in c.top_values) > max(non_null, 0):
             problems.append(f"{c.name}: top-value counts exceed non-null rows")
-        if c.sensitive and c.top_values:
+        if c.sensitive and (c.top_values or c.histogram or c.quantiles or c.monthly
+                            or c.min is not None or c.max is not None):
             problems.append(f"{c.name}: sensitive column leaked values")
-    recount = independent_row_count(source_path, profile.format)
-    if recount is not None and recount != profile.row_count:
-        problems.append(f"row count {profile.row_count} disagrees with independent count {recount}")
-    return (profile if not problems else None), problems
+        if c.histogram and sum(n for _, _, n in c.histogram) != non_null:
+            problems.append(f"{c.name}: histogram does not cover every non-null value")
+        if c.monthly and sum(n for _, n in c.monthly) > non_null:
+            problems.append(f"{c.name}: monthly counts exceed non-null rows")
+        if c.outliers is not None and c.outliers > non_null:
+            problems.append(f"{c.name}: outliers exceed non-null rows")
+        if c.quantiles is not None:
+            q1, q2, q3 = c.quantiles
+            if not q1 <= q2 + _EPS or not q2 <= q3 + _EPS:
+                problems.append(f"{c.name}: quantiles out of order")
+    known = set(names)
+    for r in p.correlations:
+        if r.a not in known or r.b not in known or r.a == r.b:
+            problems.append(f"correlation names unknown columns: {r.a}, {r.b}")
+    return problems
+
+
+def check_profile(
+    payload: dict[str, Any], asset: SourceAsset, source_path: Path
+) -> tuple[SourceProfile | None, list[str]]:
+    """Validate the single-table form ``{"profile": ...}`` or a bare profile dict."""
+    profiles, problems = check_profiles(
+        {"profiles": [payload.get("profile", payload)]}, asset, source_path
+    )
+    return (profiles[0] if profiles else None), problems
+
+
+def check_profiles(
+    payload: dict[str, Any], asset: SourceAsset, source_path: Path
+) -> tuple[list[SourceProfile], list[str]]:
+    raw = payload.get("profiles")
+    if not isinstance(raw, list) or not raw:
+        return [], ["no table found"]
+    try:
+        profiles = [SourceProfile.model_validate(p) for p in raw]
+    except ValidationError as exc:
+        return [], [f"schema: {exc.error_count()} error(s)"]
+    problems: list[str] = []
+    for p in profiles:
+        if p.path != asset.path or p.sha256 != asset.sha256:
+            problems.append("profile does not describe the requested source")
+        problems.extend(_table_problems(p))
+    sheets = [p.sheet for p in profiles]
+    if len(sheets) != len(set(sheets)):
+        problems.append("duplicate sheets")
+    fmt = profiles[0].format
+    if fmt in ("csv", "tsv"):
+        recount = independent_row_count(source_path, fmt)
+        if recount != profiles[0].row_count:
+            problems.append(
+                f"row count {profiles[0].row_count} disagrees with independent count {recount}"
+            )
+    elif fmt == "xlsx":
+        expected = independent_sheet_rows(source_path)
+        got = {p.sheet or "": p.row_count for p in profiles}
+        if got != expected:
+            problems.append(f"sheet row counts {got} disagree with independent counts {expected}")
+    return ([] if problems else profiles), problems
+
+
+def check_document(
+    payload: dict[str, Any], asset: SourceAsset, source_path: Path
+) -> tuple[DocumentProfile | None, list[str]]:
+    try:
+        doc = DocumentProfile.model_validate(payload.get("document"))
+    except ValidationError as exc:
+        return None, [f"schema: {exc.error_count()} error(s)"]
+    problems: list[str] = []
+    if doc.path != asset.path or doc.sha256 != asset.sha256:
+        problems.append("profile does not describe the requested source")
+    locators = [s.locator for s in doc.sections]
+    if len(locators) != len(set(locators)):
+        problems.append("duplicate section locators")
+    if not doc.sections_truncated and sum(s.words for s in doc.sections) != doc.words:
+        problems.append("section words do not add up to the document total")
+    for s in doc.sections:
+        leaked = unredacted_kinds(s.excerpt + " " + s.heading)
+        if leaked:
+            problems.append(f"{s.locator}: unredacted {', '.join(leaked)}")
+    if doc.format in ("markdown", "text"):
+        text = source_path.read_text(encoding="utf-8", errors="replace")
+        recount = len(_WORD.findall(text))
+        if recount != doc.words:
+            problems.append(f"word count {doc.words} disagrees with independent count {recount}")
+    return (None if problems else doc), problems

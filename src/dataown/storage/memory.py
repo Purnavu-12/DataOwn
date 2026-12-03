@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from dataown.domain.canonical import canonical_json
-from dataown.domain.models import SourceProfile
+from dataown.domain.models import DocumentProfile, SourceProfile
 from dataown.storage.run_store import GuardedDir, reports_dir, sha256_bytes, utc_now_iso
 
 MEMORY_DIR = "memory"
@@ -93,14 +93,15 @@ class MemoryStore(GuardedDir):
         ]
         return matches[-1] if matches else None
 
-    # profile cache ----------------------------------------------------------
+    # extraction cache -------------------------------------------------------
     @staticmethod
     def _cache_name(sha256: str, profiler: str, policy: str) -> str:
         return f"profile-cache/{sha256}-{profiler}-{policy}.json"
 
-    def cached_profile(
+    def cached_extraction(
         self, sha256: str, path: str, profiler: str, policy: str
-    ) -> SourceProfile | None:
+    ) -> list[SourceProfile] | DocumentProfile | None:
+        """Verified tables or document for this exact content, re-labelled with ``path``."""
         file = self.base / self._cache_name(sha256, profiler, policy)
         if not file.is_file():
             return None
@@ -108,15 +109,24 @@ class MemoryStore(GuardedDir):
             body = _unseal(json.loads(file.read_text(encoding="utf-8")))
             if body is None:
                 return None
-            profile = SourceProfile.model_validate(body["profile"])
-        except (json.JSONDecodeError, KeyError, ValueError):
+            if "document" in body:
+                doc = DocumentProfile.model_validate(body["document"])
+                return doc.model_copy(update={"path": path}) if doc.sha256 == sha256 else None
+            tables = [SourceProfile.model_validate(t) for t in body["profiles"]]
+        except (json.JSONDecodeError, KeyError, ValueError, TypeError):
             return None
-        # same content under a new name: reuse the facts, report the current path
-        return profile.model_copy(update={"path": path}) if profile.sha256 == sha256 else None
+        if not tables or any(t.sha256 != sha256 for t in tables):
+            return None
+        return [t.model_copy(update={"path": path}) for t in tables]
 
-    def store_profile(self, profile: SourceProfile, policy: str) -> None:
-        name = self._cache_name(profile.sha256, profile.profiler, policy)
-        self.write_json(name, _seal({"profile": profile.model_dump(mode="json")}))
+    def store_extraction(
+        self, result: list[SourceProfile] | DocumentProfile, profiler: str, policy: str
+    ) -> None:
+        if isinstance(result, DocumentProfile):
+            sha, body = result.sha256, {"document": result.model_dump(mode="json")}
+        else:
+            sha, body = result[0].sha256, {"profiles": [t.model_dump(mode="json") for t in result]}
+        self.write_json(self._cache_name(sha, profiler, policy), _seal(body))
 
     # decisions --------------------------------------------------------------
     def record_decision(

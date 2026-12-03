@@ -92,7 +92,7 @@ class RunStatus(StrEnum):
 
 
 class ColumnProfile(_Frozen):
-    """Aggregates only. ``top_values`` and string ``min``/``max`` are withheld when sensitive."""
+    """Aggregates only. Values and distributions are withheld when ``sensitive``."""
 
     name: str
     type: str
@@ -101,19 +101,56 @@ class ColumnProfile(_Frozen):
     min: str | None = None
     max: str | None = None
     mean: float | None = None
+    stddev: float | None = None
+    quantiles: tuple[float, float, float] | None = None  # p25, p50, p75
+    outliers: int | None = Field(default=None, ge=0)  # outside the 1.5 x IQR fences
+    histogram: tuple[tuple[float, float, int], ...] = ()  # (low, high, count) bins
+    monthly: tuple[tuple[str, int], ...] = ()  # ("YYYY-MM", rows) for date columns
     top_values: tuple[tuple[str, int], ...] = ()
     sensitive: bool = False
     sensitive_reason: str | None = None
 
 
+class Correlation(_Frozen):
+    a: str
+    b: str
+    r: float = Field(ge=-1.0, le=1.0)
+
+
 class SourceProfile(_Frozen):
-    """MEASURED facts for one structured source, produced inside the sandbox."""
+    """MEASURED facts for one table (a file, or one sheet of a workbook), from the sandbox."""
 
     path: str
     sha256: str
     format: str
+    sheet: str | None = None
     row_count: int = Field(ge=0)
     columns: tuple[ColumnProfile, ...]
+    correlations: tuple[Correlation, ...] = ()
+    profiler: str
+
+
+class DocumentSection(_Frozen):
+    """One locatable unit of a document. ``excerpt`` is redacted and bounded."""
+
+    locator: str  # "p.3", "L12-L40", "para 8-15"
+    heading: str = Field(max_length=200)
+    words: int = Field(ge=0)
+    excerpt: str = Field(max_length=400)
+    numbers: int = Field(ge=0)
+
+
+class DocumentProfile(_Frozen):
+    """EXTRACTED structure of one document, from the sandbox. Text is redacted and bounded."""
+
+    path: str
+    sha256: str
+    format: str
+    pages: int | None = Field(default=None, ge=0)
+    words: int = Field(ge=0)
+    sections: tuple[DocumentSection, ...]
+    sections_truncated: int = Field(default=0, ge=0)
+    redactions: dict[str, int] = Field(default_factory=dict)
     profiler: str
 
 

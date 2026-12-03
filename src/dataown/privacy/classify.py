@@ -1,15 +1,16 @@
-"""Deterministic sensitivity rules for column names and sample values.
+"""Deterministic sensitivity rules for column names, values, free text and file paths.
 
-This is defense in depth, not a guarantee: anything classified sensitive keeps
-only its counts, and everything that leaves DataOwn for a model refers to
-sources by alias rather than by file name (see ``alias_for``).
+This is defense in depth, not a guarantee. Sensitive columns keep only counts,
+document excerpts are redacted before they leave the sandbox, and everything
+that can leave the machine (model batches, ``report.html``) names sources by
+alias rather than by file name unless the owner opts in.
 """
 
 from __future__ import annotations
 
 import re
 
-POLICY_VERSION = "privacy-v1"
+POLICY_VERSION = "privacy-v2"
 
 _NAME_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("email column", re.compile(r"e[-_ ]?mail", re.I)),
@@ -34,6 +35,23 @@ _PHONE = re.compile(r"^\+?[\d\s().-]{8,}$")
 _IPV4 = re.compile(r"^(\d{1,3}\.){3}\d{1,3}$")
 _DIGITS = re.compile(r"\D")
 
+# Free-text patterns, applied in this order. Each match becomes "[REDACTED:<kind>]".
+_TEXT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+    ("card", re.compile(r"\b(?:\d[ -]?){13,19}\b")),
+    ("ssn", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
+    ("phone", re.compile(r"(?<!\w)\+?\d[\d ().-]{7,}\d(?!\w)")),
+    ("ip", re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")),
+)
+
+# File-name words that usually mean the file is about a person or protected data.
+_PATH_WORDS = re.compile(
+    r"(?:^|[^a-z])(patient|medical|diagnos\w*|health|salary|salaries|payroll|ssn|passport|"
+    r"employee|personnel|hr|cv|resume|tax|bank|statement|confidential|private|secret)"
+    r"(?:[^a-z]|$)",
+    re.I,
+)
+
 
 def _luhn(number: str) -> bool:
     digits = [int(d) for d in number]
@@ -45,8 +63,13 @@ def _luhn(number: str) -> bool:
     return checksum % 10 == 0
 
 
+_DATE_LIKE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?([+-]\d{2}:?\d{2}|Z)?$")
+
+
 def value_reason(value: str) -> str | None:
     v = value.strip()
+    if _DATE_LIKE.match(v):
+        return None  # dates and timestamps are not identifiers, whatever their digits say
     if _EMAIL.match(v):
         return "email values"
     if _IPV4.match(v):
@@ -66,11 +89,16 @@ def name_reason(column: str) -> str | None:
     return None
 
 
-def classify_column(name: str, samples: list[str]) -> str | None:
-    """Return why a column is sensitive, or ``None``. Any sensitive sample flags it."""
+def classify_column(name: str, samples: list[str], col_type: str = "") -> str | None:
+    """Return why a column is sensitive, or ``None``. Any sensitive sample flags it.
+
+    Date and time typed columns are judged by name only.
+    """
     reason = name_reason(name)
     if reason:
         return reason
+    if col_type.upper().startswith(("DATE", "TIME", "TIMESTAMP", "INTERVAL")):
+        return None
     for s in samples:
         reason = value_reason(s)
         if reason:
@@ -78,6 +106,45 @@ def classify_column(name: str, samples: list[str]) -> str | None:
     return None
 
 
+def redact_text(text: str) -> tuple[str, dict[str, int]]:
+    """Replace emails, card-like numbers, SSNs, phone numbers and IPs. Returns counts."""
+    counts: dict[str, int] = {}
+    for kind, pattern in _TEXT_RULES:
+
+        def sub(match: re.Match[str], kind: str = kind) -> str:
+            digits = _DIGITS.sub("", match.group(0))
+            if kind == "card" and not _luhn(digits):
+                return match.group(0)
+            if kind == "phone" and not 10 <= len(digits) <= 15:
+                return match.group(0)  # years, ranges and short numbers are not phones
+            counts[kind] = counts.get(kind, 0) + 1
+            return f"[REDACTED:{kind}]"
+
+        text = pattern.sub(sub, text)
+    return text, counts
+
+
+def unredacted_kinds(text: str) -> list[str]:
+    """Kinds of sensitive data still present in ``text``. Used to check sandbox output."""
+    _, counts = redact_text(text)
+    return sorted(counts)
+
+
+def path_reason(path: str) -> str | None:
+    """Why a file path itself may reveal personal or protected data, or ``None``."""
+    name = path.replace("\\", "/")
+    match = _PATH_WORDS.search(name)
+    if match:
+        return f"file name mentions '{match.group(1).lower()}'"
+    for token in re.split(r"[/\s_]+", name):
+        stem = token.rsplit(".", 1)[0] if token.count(".") == 1 else token
+        if value_reason(stem):
+            return "file name contains an identifier"
+    if redact_text(name)[1]:
+        return "file name contains an identifier"
+    return None
+
+
 def alias_for(index: int) -> str:
-    """Stable alias used instead of a file name wherever data may reach a model."""
+    """Stable alias used instead of a file name wherever data may leave the machine."""
     return f"source-{index + 1}"
