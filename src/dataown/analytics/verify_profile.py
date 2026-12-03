@@ -14,6 +14,7 @@ independent method exists, agrees with it:
 from __future__ import annotations
 
 import csv
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,32 @@ def independent_csv_counts(
     return records, ragged, width
 
 
+def independent_ndjson_counts(path: Path) -> tuple[int, int]:
+    """``(JSON-object lines, other non-blank lines)`` counted with the json module."""
+    good = bad = 0
+    with path.open("rb") as handle:
+        for n, raw in enumerate(handle):
+            line = raw.removeprefix(b"\xef\xbb\xbf") if n == 0 else raw
+            if not line.strip():
+                continue
+            try:
+                ok = isinstance(json.loads(line), dict)
+            except ValueError:
+                ok = False
+            good, bad = good + ok, bad + (not ok)
+    return good, bad
+
+
+def _ndjson_problems(p: SourceProfile, source_path: Path) -> list[str]:
+    good, bad = independent_ndjson_counts(source_path)
+    problems = []
+    if good != p.row_count:
+        problems.append(f"row count {p.row_count} disagrees with independent count {good}")
+    if bad != p.skipped_rows:
+        problems.append(f"skipped lines {p.skipped_rows} disagree with independent count {bad}")
+    return problems
+
+
 def _csv_problems(p: SourceProfile, source_path: Path) -> list[str]:
     if (p.encoding is not None and p.encoding not in ENCODINGS) or (
         p.delimiter is not None and len(p.delimiter) != 1
@@ -67,6 +94,9 @@ def _csv_problems(p: SourceProfile, source_path: Path) -> list[str]:
     problems: list[str] = []
     if records != p.row_count:
         problems.append(f"row count {p.row_count} disagrees with independent count {records}")
+    missing = set(p.decimal_comma) - {c.name for c in p.columns}
+    if p.decimal_comma and (p.delimiter != ";" or missing):
+        problems.append("decimal-comma columns claimed without a ';' delimiter or column")
     if len(p.columns) == 1 and width > 1:
         problems.append(f"profile has one column but the header has {width} fields")
     if p.ragged_rows and ragged != p.ragged_rows:
@@ -163,6 +193,8 @@ def check_profiles(
     fmt = profiles[0].format
     if fmt in ("csv", "tsv"):
         problems.extend(_csv_problems(profiles[0], source_path))
+    elif fmt == "ndjson":
+        problems.extend(_ndjson_problems(profiles[0], source_path))
     elif fmt == "xlsx":
         expected = independent_sheet_rows(source_path)
         got = {p.sheet or "": p.row_count for p in profiles}

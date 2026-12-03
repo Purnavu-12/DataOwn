@@ -265,6 +265,27 @@ def analyze_batch(batch: Batch) -> list[Finding]:
                         p.id,
                     )
                 )
+            if d.get("skipped_rows"):
+                findings.append(
+                    _finding(
+                        f"{d['source']} has {d['skipped_rows']:,} line(s) that are not JSON"
+                        " objects; they were skipped and are not in the row count.",
+                        Confidence.MEASURED,
+                        2,
+                        p.id,
+                    )
+                )
+            if d.get("decimal_comma"):
+                cols = ", ".join(f"{d['source']}.{c}" for c in d["decimal_comma"][:5])
+                findings.append(
+                    _finding(
+                        f"{cols} hold numbers written with a decimal comma (such as 1,5);"
+                        " they were read as numbers.",
+                        Confidence.INFERRED,
+                        1,
+                        p.id,
+                    )
+                )
             if d.get("ragged_rows"):
                 findings.append(
                     _finding(
