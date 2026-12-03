@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>DataOwn Studio</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="app" class="studio" data-ready="0">
+  <header class="topbar" id="topbar">
+    <div class="brand"><span class="mark" aria-hidden="true"></span><b>DataOwn</b><span>Studio</span></div>
+    <div class="crumb" id="crumb"></div>
+    <div class="spacer"></div>
+    <label class="switch" title="Replace file names with aliases, as in report.html">
+      <input type="checkbox" id="share"><span>Share view</span>
+    </label>
+    <button id="btn-verify" type="button" class="ghost">Verify</button>
+    <span id="verify-chip" class="chip" hidden></span>
+    <button id="btn-new" type="button" class="primary">New analysis</button>
+  </header>
+
+  <aside class="rail" id="rail" aria-label="Runs and sources">
+    <section><h2>Runs</h2><ul id="runs" class="list"></ul></section>
+    <section><h2>Sources</h2><ul id="sources" class="list"></ul></section>
+  </aside>
+
+  <main class="stage" id="stage">
+    <nav class="tabs" role="tablist" aria-label="Views" id="tabs">
+      <button role="tab" data-tab="lineage" aria-selected="true">Lineage</button>
+      <button role="tab" data-tab="findings" aria-selected="false">Findings</button>
+      <button role="tab" data-tab="tables" aria-selected="false">Tables &amp; documents</button>
+      <button role="tab" data-tab="report" aria-selected="false">Report</button>
+    </nav>
+    <div id="view" class="view" tabindex="-1"></div>
+  </main>
+
+  <aside class="inspector" id="inspector" aria-label="Inspector"></aside>
+
+  <section class="timeline" id="timeline" aria-label="Execution timeline"></section>
+</div>
+
+<dialog id="dlg-new">
+  <form method="dialog" id="form-new">
+    <h3>New analysis</h3>
+    <p class="hint">A file or folder inside the folders this Studio was started with. DataOwn reads it
+    read-only and writes a new run beside your other reports.</p>
+    <label>Path <input id="new-path" autocomplete="off" spellcheck="false" placeholder="e.g. demo-data"></label>
+    <label>Evidence packets per batch
+      <select id="new-fan"><option value="5">5</option><option value="10">10</option></select></label>
+    <pre id="new-log" class="log" hidden></pre>
+    <div class="actions">
+      <button type="button" id="new-cancel" class="ghost">Close</button>
+      <button type="submit" id="new-go" class="primary">Analyze</button>
+    </div>
+  </form>
+</dialog>
+<script src="/static/app.js"></script>
+</body>
+</html>

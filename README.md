@@ -13,6 +13,9 @@ Pre-alpha, Apache-2.0. Works today:
 - `analyze`: sandboxed extraction of CSV, TSV, JSON, NDJSON, Parquet, Excel (every
   sheet), PDF, DOCX, Markdown and text; distributions, outliers, missing months,
   correlations; privacy screening; batching; findings; hierarchical synthesis
+- **Studio** (`dataown studio`): a local dashboard like a video editor: runs and sources on the
+  left, lineage, findings, charts and the report in the centre, an inspector on the right and a
+  frame-by-frame timeline along the bottom
 - `report.html`: one offline, shareable file with charts, a lineage graph you can click
   through, and a timeline that replays the run
 - `inspect` and `verify`: inventory, integrity root, tamper and drift detection
@@ -23,7 +26,7 @@ Pre-alpha, Apache-2.0. Works today:
 - human-approved downstream actions: `export_csv`, `sqlite_apply`
 
 Measured: 5 million rows (266 MB) in about 10 s under a 64 MB memory cap
-([`docs/benchmarks.md`](docs/benchmarks.md)). Next: the local Studio server, OCR.
+([`docs/benchmarks.md`](docs/benchmarks.md)). Next: OCR, desktop shell.
 
 ## Quickstart
 
@@ -37,6 +40,15 @@ uv run dataown analyze path/to/data --output-root . --json
 uv run dataown verify Report-DataOwn/<run-id>
 uv run dataown watch path/to/data --output-root . --interval 60
 ```
+
+Open the dashboard on a folder that contains `Report-DataOwn/`:
+
+```shell
+uv run dataown studio --root . --open
+```
+
+It prints a link with a one-time token and listens on 127.0.0.1 only. Use **New analysis** in
+the top bar to analyze more data, and **Share view** to see names as `report.html` shows them.
 
 Try it on generated demo data: `uv run python scripts/make_demo.py demo`, then open the
 `report.html` path it prints.

@@ -303,3 +303,24 @@ def mcp(
         if not r.is_dir():
             raise typer.BadParameter(f"{r} is not a folder", param_hint="--root")
     serve_stdio(root)
+
+
+@app.command()
+def studio(
+    root: Annotated[
+        list[Path] | None,
+        typer.Option(help="Folder the Studio may read and analyze. Repeatable. Default: here."),
+    ] = None,
+    port: Annotated[int, typer.Option(help="Port on 127.0.0.1. 0 picks a free one.")] = 0,
+    open_browser: Annotated[
+        bool, typer.Option("--open/--no-open", help="Open the link in your browser.")
+    ] = False,
+) -> None:
+    """Open the local dashboard: runs, lineage, findings, charts, report and a frame timeline."""
+    from dataown.interfaces.studio.server import serve
+
+    roots = root or [Path.cwd()]
+    for r in roots:
+        if not r.is_dir():
+            raise typer.BadParameter(f"{r} is not a folder", param_hint="--root")
+    serve(roots, port=port, open_browser=open_browser, echo=typer.echo)

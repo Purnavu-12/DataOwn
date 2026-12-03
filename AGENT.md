@@ -39,8 +39,7 @@ src/dataown/
   interfaces/
     cli/
     mcp/
-    api/           # (planned) local Studio server
-web/               # (planned) React/Vite Studio UI
+    studio/        # local dashboard: stdlib server + static app (no build step)
 skills/dataown/    # canonical user-facing Agent Skill + references/
 docs/              # operator docs (AGENT-SYSTEM.md)
 schemas/           # exported JSON Schemas (drift-tested)
@@ -72,8 +71,10 @@ uv run dataown inspect <path> --output-root <dir> --json
 uv run dataown verify <run-dir> --json
 uv run dataown analyze <path> --output-root <dir> --json
 uv run dataown mcp --root <dir>             # stdio MCP server
+uv run dataown studio --root <dir> --open   # local dashboard
 uv run python scripts/make_demo.py .scratch/demo   # realistic demo + report.html
 uv run --with playwright python scripts/check_report_browser.py <report.html>
+uv run --with playwright python scripts/check_studio_browser.py <workspace> [shots]
 uv run python scripts/benchmark.py .scratch/bench  # scale evidence
 ```
 
@@ -144,3 +145,12 @@ Research records and source links live in `prior-art/`.
 - `USER.md`: tracked preference template
 
 Do not use `memory/` as a substitute for durable architecture documentation. Promote stable decisions into `AGENT.md`, `design-notes/`, or formal architecture records.
+## Studio rules
+
+- The Studio server is privileged (it can start an analysis). Keep its controls: loopback bind,
+  token cookie, Host and Origin checks, paths confined to `--root`. Never add an endpoint that
+  approves or executes an action.
+- The page CSP forbids inline scripts and `style=""` attributes. Set positions through the
+  CSSOM and use classes. `tests/test_studio.py` fails if either appears in the shipped files.
+- Put anything non-trivial in `application/studio_view.py` (tested in Python), not in `app.js`.
+- All dynamic text in `app.js` goes through `esc()`. Only server-built chart SVG is injected raw.

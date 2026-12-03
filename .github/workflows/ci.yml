@@ -72,11 +72,15 @@ jobs:
         run: |
           report=$(find "$RUNNER_TEMP/demo/Report-DataOwn" -name report.html | head -1)
           uv run --with playwright python scripts/check_report_browser.py "$report" "$RUNNER_TEMP/shots"
+      - name: Studio dashboard in a real browser (auth, trace, scrub, report frame, layout)
+        run: uv run --with playwright python scripts/check_studio_browser.py "$RUNNER_TEMP/demo" "$RUNNER_TEMP/studio-shots"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: report-screenshots
-          path: ${{ runner.temp }}/shots
+          name: screenshots
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/studio-shots
 
   required:
     name: required

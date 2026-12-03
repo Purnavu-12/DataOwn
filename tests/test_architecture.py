@@ -34,7 +34,7 @@ ALLOWED: dict[str, set[str]] = {
         "sandbox",
     },
     "actions": {"domain", "storage", "application", "actions"},
-    "interfaces": {"application", "domain", "interfaces", "actions"},
+    "interfaces": {"application", "domain", "interfaces", "actions", "privacy"},
 }
 FRAMEWORKS = {"typer", "click", "fastapi", "starlette", "mcp", "uvicorn"}
 

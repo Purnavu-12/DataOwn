@@ -2,12 +2,13 @@
 
 - **Updated:** 2026-12-03
 - **Phase:** Roadmap slices 1-8 and 10 done, plus Excel, watch, local model and long paths.
-  Remaining: slice 9 (Studio server), OCR, desktop shell.
+  Studio (slice 9) done. Remaining: OCR, desktop shell.
 - **Workspace:** `d:\DataOwn`
 
 ## What works
 
-- `dataown analyze|inspect|verify|watch|propose|approve|mcp` (`approve` is human only).
+- `dataown analyze|inspect|verify|watch|studio|propose|approve|mcp` (`approve` is human only).
+- `dataown studio`: local dashboard (rail, lineage, findings, tables, report, inspector, frame timeline). `design-notes/0006-studio.md`.
 - Extraction in the sandbox: CSV, TSV, JSON, NDJSON, Parquet, XLSX (per sheet), PDF, DOCX,
   Markdown, text. `.xls` is quarantined with a clear reason.
 - Profiles: quartiles, stddev, outliers, histograms, monthly counts, correlations.
@@ -18,8 +19,8 @@
 
 ## Validation evidence (2026-12-03, Windows, Python 3.11 venv)
 
-- `uv run pytest`: 211 passed, 1 skipped (symlink test needs privileges locally).
-- ruff and mypy strict clean on 46 source files.
+- `uv run pytest`: 236 passed, 1 skipped (symlink test needs privileges locally).
+- ruff and mypy strict clean on 50 source files.
 - Real browser (`scripts/check_report_browser.py`, Edge, network blocked): no console errors
   in light or dark, a finding lights 3 ancestor nodes, frame 1 hides 18 later nodes, no
   horizontal overflow at 390 px. Before the fix the source cards overflowed by 149 px.
@@ -42,10 +43,19 @@
 
 - Publish to PyPI? Remove `Private :: Do Not Upload` from `pyproject.toml` when ready.
 - Copyright holder name in `NOTICE`.
-- Studio scope: single-user loopback viewer and editor first, or multi-user sharing?
+- Studio next step: editing (tags, notes on findings) and live progress, or multi-user sharing?
+
+## Studio validation (2026-12-03)
+
+- `scripts/check_studio_browser.py` (Edge): PASS, no console errors, finding trace lit 3 nodes, scrub to
+  frame 6 hid 10 later nodes, 12 charts, report framed with `sandbox="allow-scripts"`, verify chip "verified",
+  share view aliases names, overflow 0 px at 1440 and 900.
+- Strict page CSP caught inline `style=""` in my first draft; fixed with the CSSOM and classes.
+- Geometry audit found the canvas running 34 px under the timeline at 900 px; fixed with flex layout.
+- Installed wheel ships the dashboard files; a separate `dataown studio` process answers 401 without the
+  token and serves runs with it.
 
 ## Next action
 
-Slice 9, Studio: FastAPI on 127.0.0.1 with a per-launch token and Origin checks, serving
-the run list and each `report.html`, plus live progress from `events.jsonl` during a run.
-Start with a test that a request without the token or with a foreign Origin gets 403.
+OCR for scanned PDFs as an optional, sandboxed extra; or Studio editing (finding notes saved in the run
+annex, never in committed artifacts). Decide with the owner first.

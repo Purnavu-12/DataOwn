@@ -34,6 +34,8 @@ open large raw data files yourself when a DataOwn report can answer.
    file failed safely; say so, do not retry it blindly. Each run also writes
    `report.html`: a single offline file with charts, a lineage graph and a timeline.
    Point the user to it; it names files by alias, so it is safe to share.
+   For a live view with lineage and a frame timeline, tell the user to run
+   `dataown studio --root <workspace> --open` themselves.
    Add `analyst="ollama:<model>"` only if the user runs a local Ollama model.
 
 2. **Read bounded results.** `list_findings` (paged), `get_report` (chunked),

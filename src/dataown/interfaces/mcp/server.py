@@ -10,7 +10,6 @@ never floods the client's context. Failures raise, which the SDK returns as
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
@@ -27,14 +26,15 @@ from dataown.application import external
 from dataown.application.analyze import analyze_sources
 from dataown.application.inspect import inspect_sources
 from dataown.application.lineage_query import ancestors
+from dataown.application.roots import RootError
+from dataown.application.roots import Roots as BaseRoots
 from dataown.application.verify import verify_run
-from dataown.domain.canonical import MANIFEST_NAME, REPORT_DIR_NAME
+from dataown.domain.canonical import MANIFEST_NAME
 
 MAX_RESULT_BYTES = 24_000
 MAX_LIMIT = 100
 P = ParamSpec("P")
 T = TypeVar("T")
-RUN_ID = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{8}$")
 
 INSTRUCTIONS = (
     "DataOwn analyzes local data files read-only and writes verifiable reports under "
@@ -89,41 +89,20 @@ def _cap(payload: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-class Roots:
-    def __init__(self, roots: list[Path]) -> None:
-        if not roots:
-            raise ValueError("at least one --root is required")
-        self.roots = [r.resolve() for r in roots]
+class Roots(BaseRoots):
+    """The shared root rules, with failures raised as MCP tool errors the agent can read."""
 
     def path(self, raw: str) -> Path:
-        p = Path(raw)
-        p = (self.roots[0] / p).resolve() if not p.is_absolute() else p.resolve()
-        if not any(p == r or p.is_relative_to(r) for r in self.roots):
-            raise ToolError(f"{raw!r} is outside the configured roots")
-        if not p.exists():
-            raise ToolError(f"{raw!r} does not exist")
-        return p
+        try:
+            return super().path(raw)
+        except RootError as exc:
+            raise ToolError(str(exc)) from exc
 
     def run(self, run_id: str) -> Path:
-        if not RUN_ID.match(run_id):
-            raise ToolError("run_id must look like 20261203T083326Z-a8f1f16b")
-        for r in self.roots:
-            candidate = r / REPORT_DIR_NAME / run_id
-            if (candidate / MANIFEST_NAME).is_file():
-                return candidate
-        raise ToolError(f"no committed run {run_id} under the configured roots")
-
-    def all_runs(self) -> list[Path]:
-        found = []
-        for r in self.roots:
-            reports = r / REPORT_DIR_NAME
-            if reports.is_dir():
-                found += [
-                    d
-                    for d in reports.iterdir()
-                    if RUN_ID.match(d.name) and (d / MANIFEST_NAME).is_file()
-                ]
-        return sorted(found, key=lambda d: d.name, reverse=True)
+        try:
+            return super().run(run_id)
+        except RootError as exc:
+            raise ToolError(str(exc)) from exc
 
 
 class Approval(BaseModel):
@@ -165,7 +144,7 @@ def build_server(roots: list[Path]) -> MCPServer:
     def inspect(path: str) -> dict[str, Any]:
         """Inventory a file or folder read-only. Writes only a new Report-DataOwn run."""
         src = allowed.path(path)
-        r = inspect_sources(src, output_root=_owner_root(allowed, src))
+        r = inspect_sources(src, output_root=allowed.owner(src))
         return {
             "run_id": r.run_id,
             "report_root": r.report_root,
@@ -183,7 +162,7 @@ def build_server(roots: list[Path]) -> MCPServer:
         r = _guard(
             analyze_sources,
             src,
-            output_root=_owner_root(allowed, src),
+            output_root=allowed.owner(src),
             fan_in=fan_in,
             analyst=analyst,
         )
@@ -328,11 +307,6 @@ def build_server(roots: list[Path]) -> MCPServer:
         return __version__
 
     return server
-
-
-def _owner_root(allowed: Roots, src: Path) -> Path:
-    """Report-DataOwn goes in the configured root that contains the source."""
-    return next(r for r in allowed.roots if src == r or src.is_relative_to(r))
 
 
 def serve_stdio(roots: list[Path]) -> None:
