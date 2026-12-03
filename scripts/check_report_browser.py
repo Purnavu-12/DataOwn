@@ -37,14 +37,19 @@ def main(report: Path, shots: Path) -> int:
             print("no installed Edge or Chrome found")
             return 2
         for scheme in ("light", "dark"):
-            ctx = browser.new_context(viewport={"width": 1440, "height": 1000},
-                                      color_scheme=scheme)
-            ctx.route("**/*", lambda route: route.continue_() if route.request.url.startswith(
-                "file:") else route.abort())
+            ctx = browser.new_context(viewport={"width": 1440, "height": 1000}, color_scheme=scheme)
+            ctx.route(
+                "**/*",
+                lambda route: (
+                    route.continue_() if route.request.url.startswith("file:") else route.abort()
+                ),
+            )
             page = ctx.new_page()
             errors: list[str] = []
-            page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on(
+                "console", lambda m, errs=errors: errs.append(m.text) if m.type == "error" else None
+            )
+            page.on("pageerror", lambda e, errs=errors: errs.append(str(e)))
             page.goto(url)
             page.wait_for_timeout(300)
             page.screenshot(path=str(shots / f"{scheme}-1440.png"), full_page=True)
@@ -53,8 +58,11 @@ def main(report: Path, shots: Path) -> int:
                 first.click()
                 lit = page.locator(".lineage .node.on").count()
                 readout = page.locator("#lin-readout").inner_text()
-                page.screenshot(path=str(shots / "traced.png"), full_page=False,
-                                clip={"x": 0, "y": 0, "width": 1440, "height": 1000})
+                page.screenshot(
+                    path=str(shots / "traced.png"),
+                    full_page=False,
+                    clip={"x": 0, "y": 0, "width": 1440, "height": 1000},
+                )
                 page.locator("#scrub").fill("0")
                 page.locator("#scrub").dispatch_event("input")
                 later = page.locator(".lineage .node.later").count()
@@ -62,20 +70,33 @@ def main(report: Path, shots: Path) -> int:
                 page.set_viewport_size({"width": 390, "height": 900})
                 page.wait_for_timeout(200)
                 overflow = page.evaluate(
-                    "document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                    "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+                )
                 page.screenshot(path=str(shots / "light-390.png"), full_page=True)
-                results.update({"lit_nodes": lit, "readout": readout, "hidden_at_frame_1": later,
-                                "frame": frame, "overflow_px_at_390": overflow})
+                results.update(
+                    {
+                        "lit_nodes": lit,
+                        "readout": readout,
+                        "hidden_at_frame_1": later,
+                        "frame": frame,
+                        "overflow_px_at_390": overflow,
+                    }
+                )
             bg = page.evaluate("getComputedStyle(document.documentElement).backgroundColor")
             results[f"{scheme}_errors"] = errors
             results[f"{scheme}_background"] = bg
             ctx.close()
         browser.close()
     print(json.dumps(results, indent=2))
-    ok = (not results["light_errors"] and not results["dark_errors"]
-          and int(results["lit_nodes"]) > 1 and "source file" in str(results["readout"])  # type: ignore[call-overload]
-          and int(results["hidden_at_frame_1"]) > 0 and int(results["overflow_px_at_390"]) <= 0  # type: ignore[call-overload]
-          and results["light_background"] != results["dark_background"])
+    ok = (
+        not results["light_errors"]
+        and not results["dark_errors"]
+        and int(results["lit_nodes"]) > 1
+        and "source file" in str(results["readout"])  # type: ignore[call-overload]
+        and int(results["hidden_at_frame_1"]) > 0
+        and int(results["overflow_px_at_390"]) <= 0  # type: ignore[call-overload]
+        and results["light_background"] != results["dark_background"]
+    )
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1
 

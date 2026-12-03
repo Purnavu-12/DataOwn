@@ -36,16 +36,24 @@ def _minimal_pdf(pages: list[str]) -> bytes:
     xref = len(out)
     out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
     out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
-    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    )
     return bytes(out)
 
 
 def _run(root: Path, rel: str, tmp_path: Path) -> tuple[dict, object]:  # type: ignore[type-arg]
     _, assets = discover(root)
     asset = next(a for a in assets if a.path == rel)
-    job = {"path": (root / rel).as_posix(), "rel_path": rel, "format": asset.format,
-           "sha256": asset.sha256, "spill_dir": (tmp_path / "spill").as_posix(),
-           "memory_limit": "128MB", "threads": 1}
+    job = {
+        "path": (root / rel).as_posix(),
+        "rel_path": rel,
+        "format": asset.format,
+        "sha256": asset.sha256,
+        "spill_dir": (tmp_path / "spill").as_posix(),
+        "memory_limit": "128MB",
+        "threads": 1,
+    }
     (tmp_path / "spill").mkdir(exist_ok=True)
     outcome = run_job(job, workdir=tmp_path / "spill")
     assert outcome.ok, outcome.error
@@ -173,8 +181,13 @@ def test_legacy_xls_fails_with_a_clear_reason(tmp_path: Path) -> None:
     root.mkdir()
     (root / "old.xls").write_bytes(b"\xd0\xcf\x11\xe0 not really")
     _, assets = discover(root)
-    job = {"path": (root / "old.xls").as_posix(), "rel_path": "old.xls", "format": "xls",
-           "sha256": assets[0].sha256, "spill_dir": (tmp_path / "s").as_posix()}
+    job = {
+        "path": (root / "old.xls").as_posix(),
+        "rel_path": "old.xls",
+        "format": "xls",
+        "sha256": assets[0].sha256,
+        "spill_dir": (tmp_path / "s").as_posix(),
+    }
     (tmp_path / "s").mkdir()
 
     outcome = run_job(job, workdir=tmp_path / "s")
@@ -204,7 +217,8 @@ def test_redaction_keeps_ordinary_numbers() -> None:
 
 
 @pytest.mark.parametrize(
-    "value", ["2026-01-01 00:00:00", "2026-03-15", "2026-03-15T10:20:30Z", "2026-03-15 10:20:30.123"]
+    "value",
+    ["2026-01-01 00:00:00", "2026-03-15", "2026-03-15T10:20:30Z", "2026-03-15 10:20:30.123"],
 )
 def test_dates_and_timestamps_are_never_identifiers(value: str) -> None:
     from dataown.privacy.classify import value_reason

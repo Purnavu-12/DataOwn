@@ -66,9 +66,11 @@ def _axis(max_y: float) -> str:
     for i in range(5):
         y = PAD_T + (H - PAD_T - PAD_B) * i / 4
         value = max_y * (1 - i / 4)
-        lines.append(f'<line class="grid" x1="{PAD_L}" x2="{W - PAD_R}" y1="{y:.1f}" y2="{y:.1f}"/>'
-                     f'<text class="tick" x="{PAD_L - 6}" y="{y + 3:.1f}" text-anchor="end">'
-                     f"{escape(_num(value))}</text>")
+        lines.append(
+            f'<line class="grid" x1="{PAD_L}" x2="{W - PAD_R}" y1="{y:.1f}" y2="{y:.1f}"/>'
+            f'<text class="tick" x="{PAD_L - 6}" y="{y + 3:.1f}" text-anchor="end">'
+            f"{escape(_num(value))}</text>"
+        )
     return "".join(lines)
 
 
@@ -81,17 +83,25 @@ def histogram(name: str, col: ColumnProfile) -> Chart:
     for i, (lo, hi, n) in enumerate(bins):
         h = plot_h * n / peak
         x, y = PAD_L + i * bw, PAD_T + plot_h - h
-        bars.append(f'<rect class="bar" x="{x + 1:.1f}" y="{y:.1f}" width="{max(bw - 2, 1):.1f}"'
-                    f' height="{h:.1f}"><title>{escape(_num(lo))} to {escape(_num(hi))}: {n:,}'
-                    "</title></rect>")
+        bars.append(
+            f'<rect class="bar" x="{x + 1:.1f}" y="{y:.1f}" width="{max(bw - 2, 1):.1f}"'
+            f' height="{h:.1f}"><title>{escape(_num(lo))} to {escape(_num(hi))}: {n:,}'
+            "</title></rect>"
+        )
     lo, hi = bins[0][0], bins[-1][1]
-    labels = (f'<text class="tick" x="{PAD_L}" y="{H - 12}">{escape(_num(lo))}</text>'
-              f'<text class="tick" x="{W - PAD_R}" y="{H - 12}" text-anchor="end">'
-              f"{escape(_num(hi))}</text>")
-    desc = f"Distribution of {name}: {sum(n for *_, n in bins):,} values from {_num(lo)} to {_num(hi)}."
-    return Chart("histogram", f"{name}: distribution", _svg(name, desc, _axis(peak) + "".join(bars)
-                                                           + labels),
-                 [(f"{_num(a)} to {_num(b)}", f"{n:,}") for a, b, n in bins])
+    labels = (
+        f'<text class="tick" x="{PAD_L}" y="{H - 12}">{escape(_num(lo))}</text>'
+        f'<text class="tick" x="{W - PAD_R}" y="{H - 12}" text-anchor="end">'
+        f"{escape(_num(hi))}</text>"
+    )
+    total = sum(n for *_, n in bins)
+    desc = f"Distribution of {name}: {total:,} values from {_num(lo)} to {_num(hi)}."
+    return Chart(
+        "histogram",
+        f"{name}: distribution",
+        _svg(name, desc, _axis(peak) + "".join(bars) + labels),
+        [(f"{_num(a)} to {_num(b)}", f"{n:,}") for a, b, n in bins],
+    )
 
 
 def monthly(name: str, col: ColumnProfile) -> Chart:
@@ -102,15 +112,24 @@ def monthly(name: str, col: ColumnProfile) -> Chart:
     pts = [(PAD_L + i * step, PAD_T + plot_h * (1 - c / peak)) for i, (_, c) in enumerate(months)]
     path = " ".join(f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y) in enumerate(pts))
     area = path + f" L{pts[-1][0]:.1f},{PAD_T + plot_h:.1f} L{pts[0][0]:.1f},{PAD_T + plot_h:.1f} Z"
-    dots = "".join(f'<circle class="dot" cx="{x:.1f}" cy="{y:.1f}" r="2.5"><title>{escape(m)}:'
-                   f" {c:,}</title></circle>" for (x, y), (m, c) in zip(pts, months, strict=True))
-    labels = (f'<text class="tick" x="{PAD_L}" y="{H - 12}">{escape(months[0][0])}</text>'
-              f'<text class="tick" x="{W - PAD_R}" y="{H - 12}" text-anchor="end">'
-              f"{escape(months[-1][0])}</text>")
+    dots = "".join(
+        f'<circle class="dot" cx="{x:.1f}" cy="{y:.1f}" r="2.5"><title>{escape(m)}:'
+        f" {c:,}</title></circle>"
+        for (x, y), (m, c) in zip(pts, months, strict=True)
+    )
+    labels = (
+        f'<text class="tick" x="{PAD_L}" y="{H - 12}">{escape(months[0][0])}</text>'
+        f'<text class="tick" x="{W - PAD_R}" y="{H - 12}" text-anchor="end">'
+        f"{escape(months[-1][0])}</text>"
+    )
     body = _axis(peak) + f'<path class="area" d="{area}"/><path class="line" d="{path}"/>' + dots
     desc = f"Rows per month for {name}, {months[0][0]} to {months[-1][0]}, peak {peak:,}."
-    return Chart("monthly", f"{name}: rows per month", _svg(name, desc, body + labels),
-                 [(m, f"{c:,}") for m, c in months])
+    return Chart(
+        "monthly",
+        f"{name}: rows per month",
+        _svg(name, desc, body + labels),
+        [(m, f"{c:,}") for m, c in months],
+    )
 
 
 def bars(name: str, items: list[tuple[str, int]], title: str | None = None) -> Chart:
@@ -123,15 +142,21 @@ def bars(name: str, items: list[tuple[str, int]], title: str | None = None) -> C
         y = 10 + i * row_h
         w = (W - label_w - 70) * n / peak
         short = label if len(label) <= 22 else label[:21] + "…"
-        rows.append(f'<text class="label" x="{label_w - 8}" y="{y + row_h * 0.62:.1f}"'
-                    f' text-anchor="end">{escape(short)}</text>'
-                    f'<rect class="bar" x="{label_w}" y="{y + 2:.1f}" width="{max(w, 1):.1f}"'
-                    f' height="{row_h - 5:.1f}"><title>{escape(label)}: {n:,}</title></rect>'
-                    f'<text class="value" x="{label_w + w + 6:.1f}" y="{y + row_h * 0.62:.1f}">'
-                    f"{n:,}</text>")
+        rows.append(
+            f'<text class="label" x="{label_w - 8}" y="{y + row_h * 0.62:.1f}"'
+            f' text-anchor="end">{escape(short)}</text>'
+            f'<rect class="bar" x="{label_w}" y="{y + 2:.1f}" width="{max(w, 1):.1f}"'
+            f' height="{row_h - 5:.1f}"><title>{escape(label)}: {n:,}</title></rect>'
+            f'<text class="value" x="{label_w + w + 6:.1f}" y="{y + row_h * 0.62:.1f}">'
+            f"{n:,}</text>"
+        )
     desc = f"Most frequent values of {name}: " + ", ".join(f"{a} {n}" for a, n in items[:5]) + "."
-    return Chart("bars", title or f"{name}: most frequent values", _svg(name, desc, "".join(rows)),
-                 [(a, f"{n:,}") for a, n in items])
+    return Chart(
+        "bars",
+        title or f"{name}: most frequent values",
+        _svg(name, desc, "".join(rows)),
+        [(a, f"{n:,}") for a, n in items],
+    )
 
 
 def donut(name: str, items: list[tuple[str, int]]) -> Chart:
@@ -144,26 +169,38 @@ def donut(name: str, items: list[tuple[str, int]]) -> Chart:
         a2 = angle + sweep
         large = 1 if sweep > math.pi else 0
         if len(items) == 1:
-            seg = (f'<circle cx="{cx}" cy="{cy}" r="{(r + r2) / 2}" fill="none"'
-                   f' stroke="{PALETTE[0]}" stroke-width="{r - r2}"/>')
+            seg = (
+                f'<circle cx="{cx}" cy="{cy}" r="{(r + r2) / 2}" fill="none"'
+                f' stroke="{PALETTE[0]}" stroke-width="{r - r2}"/>'
+            )
         else:
-            p = [(cx + r * math.cos(angle), cy + r * math.sin(angle)),
-                 (cx + r * math.cos(a2), cy + r * math.sin(a2)),
-                 (cx + r2 * math.cos(a2), cy + r2 * math.sin(a2)),
-                 (cx + r2 * math.cos(angle), cy + r2 * math.sin(angle))]
-            seg = (f'<path fill="{PALETTE[i % 6]}" d="M{p[0][0]:.1f},{p[0][1]:.1f}'
-                   f" A{r},{r} 0 {large} 1 {p[1][0]:.1f},{p[1][1]:.1f}"
-                   f" L{p[2][0]:.1f},{p[2][1]:.1f} A{r2},{r2} 0 {large} 0"
-                   f' {p[3][0]:.1f},{p[3][1]:.1f} Z"><title>{escape(label)}: {n:,}</title></path>')
+            p = [
+                (cx + r * math.cos(angle), cy + r * math.sin(angle)),
+                (cx + r * math.cos(a2), cy + r * math.sin(a2)),
+                (cx + r2 * math.cos(a2), cy + r2 * math.sin(a2)),
+                (cx + r2 * math.cos(angle), cy + r2 * math.sin(angle)),
+            ]
+            seg = (
+                f'<path fill="{PALETTE[i % 6]}" d="M{p[0][0]:.1f},{p[0][1]:.1f}'
+                f" A{r},{r} 0 {large} 1 {p[1][0]:.1f},{p[1][1]:.1f}"
+                f" L{p[2][0]:.1f},{p[2][1]:.1f} A{r2},{r2} 0 {large} 0"
+                f' {p[3][0]:.1f},{p[3][1]:.1f} Z"><title>{escape(label)}: {n:,}</title></path>'
+            )
         segs.append(seg)
         y = 40 + i * 26
-        legend.append(f'<rect x="250" y="{y - 10}" width="12" height="12" fill="{PALETTE[i % 6]}"/>'
-                      f'<text class="label" x="270" y="{y}">{escape(label[:28])}'
-                      f" — {n / total:.0%}</text>")
+        legend.append(
+            f'<rect x="250" y="{y - 10}" width="12" height="12" fill="{PALETTE[i % 6]}"/>'
+            f'<text class="label" x="270" y="{y}">{escape(label[:28])}'
+            f" — {n / total:.0%}</text>"
+        )
         angle = a2
     desc = f"Share of {name}: " + ", ".join(f"{a} {n / total:.0%}" for a, n in items) + "."
-    return Chart("donut", f"{name}: share of rows", _svg(name, desc, "".join(segs + legend)),
-                 [(a, f"{n:,} ({n / total:.0%})") for a, n in items])
+    return Chart(
+        "donut",
+        f"{name}: share of rows",
+        _svg(name, desc, "".join(segs + legend)),
+        [(a, f"{n:,} ({n / total:.0%})") for a, n in items],
+    )
 
 
 def charts_for_table(table: SourceProfile) -> list[Chart]:

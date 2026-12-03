@@ -20,7 +20,7 @@ import typer
 
 from dataown import __version__
 from dataown.actions import service as actions
-from dataown.application.analyze import analyze_sources
+from dataown.application.analyze import AnalyzeResult, analyze_sources
 from dataown.application.inspect import inspect_sources
 from dataown.application.verify import verify_run
 
@@ -35,6 +35,16 @@ JsonFlag = Annotated[bool, typer.Option("--json", help="Print one JSON object to
 OutputRoot = Annotated[
     Path | None,
     typer.Option(help="Folder that will contain Report-DataOwn/. Defaults to the CWD."),
+]
+AnalystOpt = Annotated[
+    str | None,
+    typer.Option(help="Also ask a local model: ollama:<model>. Loopback only."),
+]
+ShowPaths = Annotated[
+    bool,
+    typer.Option(
+        "--show-paths", help="Name files in report.html (names that look personal stay hidden)."
+    ),
 ]
 RunDir = Annotated[
     Path, typer.Argument(exists=True, file_okay=False, help="A Report-DataOwn run directory.")
@@ -102,23 +112,30 @@ def analyze(
     memory_limit: Annotated[str, typer.Option(help="DuckDB memory cap per profiler.")] = "512MB",
     workers: Annotated[int | None, typer.Option(help="Parallel profiler sub-agents.")] = None,
     no_memory: Annotated[bool, typer.Option("--no-memory", help="Ignore and skip memory.")] = False,
+    analyst: AnalystOpt = None,
+    show_paths: ShowPaths = False,
     as_json: JsonFlag = False,
 ) -> None:
-    """Profile structured files in a sandbox, analyze in batches, and commit one report."""
+    """Extract tables and documents in a sandbox, analyze in batches, commit one report."""
     if fan_in not in (5, 10):
         raise typer.BadParameter("must be 5 or 10", param_hint="--fan-in")
     progress: Callable[[str], None] | None = (
         None if as_json else (lambda m: typer.echo(m, err=True))
     )
-    r = analyze_sources(
-        source,
-        output_root=output_root,
-        fan_in=fan_in,
-        memory_limit=memory_limit,
-        workers=workers,
-        use_memory=not no_memory,
-        progress=progress,
-    )
+    try:
+        r = analyze_sources(
+            source,
+            output_root=output_root,
+            fan_in=fan_in,
+            memory_limit=memory_limit,
+            workers=workers,
+            use_memory=not no_memory,
+            analyst=analyst,
+            show_paths=show_paths,
+            progress=progress,
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--analyst") from exc
     payload: dict[str, object] = {
         "status": r.status,
         "run_id": r.run_id,
@@ -134,10 +151,56 @@ def analyze(
     _emit(
         payload,
         as_json,
-        f"{r.status}: {len(r.findings)} finding(s)\nrun:  {r.run_dir}\nroot: {r.report_root}",
+        f"{r.status}: {len(r.findings)} finding(s)\nrun:  {r.run_dir}\nroot: {r.report_root}\n"
+        f"open: {r.run_dir / 'report.html'}",
     )
     if r.status != "complete":
         raise typer.Exit(code=1)
+
+
+@app.command()
+def watch(
+    source: Annotated[
+        Path, typer.Argument(exists=True, readable=True, help="A file or folder to watch.")
+    ],
+    output_root: OutputRoot = None,
+    interval: Annotated[float, typer.Option(help="Seconds between polls (min 2).")] = 30.0,
+    max_runs: Annotated[int | None, typer.Option(help="Stop after this many runs.")] = None,
+    fan_in: Annotated[int, typer.Option(help="Evidence packets per batch: 5 or 10.")] = 5,
+    analyst: AnalystOpt = None,
+    show_paths: ShowPaths = False,
+) -> None:
+    """Analyze now, then again whenever files change (after they settle). Ctrl+C stops."""
+    from dataown.application.watch import watch as run_watch
+
+    if fan_in not in (5, 10):
+        raise typer.BadParameter("must be 5 or 10", param_hint="--fan-in")
+
+    def show(r: AnalyzeResult) -> None:
+        typer.echo(
+            json.dumps(
+                {
+                    "status": r.status,
+                    "run_id": r.run_id,
+                    "findings": len(r.findings),
+                    "cache_hits": r.cache_hits,
+                }
+            )
+        )
+
+    try:
+        run_watch(
+            source,
+            output_root=output_root,
+            interval_s=max(interval, 2.0),
+            max_runs=max_runs,
+            on_run=show,
+            fan_in=fan_in,
+            analyst=analyst,
+            show_paths=show_paths,
+        )
+    except KeyboardInterrupt:
+        typer.echo("stopped", err=True)
 
 
 @app.command()

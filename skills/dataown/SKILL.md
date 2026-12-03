@@ -1,6 +1,6 @@
 ---
 name: dataown
-description: Analyze local data files (CSV, TSV, JSON, NDJSON, Parquet; Excel, PDF, DOCX, Markdown and text are inventoried) with DataOwn without modifying them, read its verifiable report under Report-DataOwn/, fan evidence batches out to sub-agents, and propose (never execute) irreversible exports or database writes for human approval. Use when the user asks to analyze, profile, summarize or audit data files, or to check an earlier DataOwn report.
+description: Analyze local data files and documents (CSV, TSV, JSON, NDJSON, Parquet, Excel XLSX, PDF, DOCX, Markdown, text) with DataOwn without modifying them, read its verifiable report and shareable report.html under Report-DataOwn/, fan evidence batches out to sub-agents, and propose (never execute) irreversible exports or database writes for human approval. Use when the user asks to analyze, profile, summarize or audit data files, or to check an earlier DataOwn report.
 license: Apache-2.0
 compatibility: Requires Python 3.11+ and the dataown CLI (uv run dataown, or an installed dataown entry point). Prefers the dataown MCP server; works offline with no model provider.
 metadata:
@@ -31,7 +31,10 @@ open large raw data files yourself when a DataOwn report can answer.
    ```
 
    Read `status`, `findings`, `quarantined` and `prior_report_root`. A quarantined
-   file failed safely; say so, do not retry it blindly.
+   file failed safely; say so, do not retry it blindly. Each run also writes
+   `report.html`: a single offline file with charts, a lineage graph and a timeline.
+   Point the user to it; it names files by alias, so it is safe to share.
+   Add `analyst="ollama:<model>"` only if the user runs a local Ollama model.
 
 2. **Read bounded results.** `list_findings` (paged), `get_report` (chunked),
    `explain(node_id)` to trace a finding to its source files. Never request more

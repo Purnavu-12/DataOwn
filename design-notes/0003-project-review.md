@@ -79,9 +79,9 @@ Each slice is one vertical increment with its own acceptance test.
 | 5 | Evidence packets and fan-in tree **Done** | The planner meets every invariant in `math/hierarchical-batching.md`, with property tests. |
 | 6 | Interpretation via external sub-agents **Done** | The fake provider's claims carry evidence ids, and uncited claims are rejected. |
 | 7 | Synthesis and verification **Done** | Wrong model arithmetic is replaced by recomputed totals, and coverage is reported. |
-| 8 | Charts and portable `report.html` | The report opens offline under `file://` with networking disabled, and injection fixtures stay inert. |
+| 8 | Charts and portable `report.html` **Done** | The report opens offline under `file://` with networking disabled, and injection fixtures stay inert. |
 | 9 | Studio | Selecting a finding highlights its ancestors, and the timeline replays `events.jsonl`. |
-| 10 | Document extraction | PDF, DOCX and Markdown units carry stable page, heading or paragraph locators. |
+| 10 | Document extraction **Done (no OCR)** | PDF, DOCX and Markdown units carry stable page, heading or paragraph locators. |
 | 11 | Desktop shell | Deferred until the Studio is stable. |
 
 Document extraction (10) can run in parallel with 4 to 7 because it only adds
@@ -93,3 +93,10 @@ Slices 2-7 and human-approved actions landed; see `design-notes/0004-agent-capab
 and `docs/AGENT-SYSTEM.md`. The license decision is Apache-2.0. Slice 6 uses the coding
 agent's own sub-agents over MCP instead of a built-in provider, so no API key or hidden network
 call exists.
+
+## Update 2026-12-03 (second review)
+
+Slices 8 and 10 landed with Excel, richer statistics, file-name privacy, a local model
+analyst, `watch`, Windows long paths and benchmarks. See
+`design-notes/0005-reports-documents-scale.md`. Slice 9 (Studio) remains: `report.html`
+covers viewing, tracing and replay; the server adds editing and sharing.

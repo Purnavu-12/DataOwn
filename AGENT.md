@@ -27,13 +27,13 @@ Python-first, with clear runtime boundaries rather than Remotion's package count
 src/dataown/
   domain/          # versioned models, canonical JSON, schema export
   application/     # use cases: inspect, analyze, verify, lineage queries, sub-agent hand-off
-  ingest/          # read-only discovery and hashing
+  ingest/          # read-only discovery, hashing, Windows long paths
   privacy/         # sensitivity rules and source aliases
-  sandbox/         # isolated profiler subprocess and locked DuckDB
+  sandbox/         # isolated extraction worker: locked DuckDB, xlsx, pdf, docx, text
   analytics/       # checks applied to sandbox results before use
   pipeline/        # evidence packets, batching, analysts, synthesis
   lineage/         # directed graph, invariants, report root
-  reporting/       # Markdown now; portable HTML (planned)
+  reporting/       # REPORT.md, SVG charts, portable report.html
   storage/         # guarded writes: runs, annex, memory
   actions/         # irreversible downstream adapters behind approval
   interfaces/
@@ -72,6 +72,9 @@ uv run dataown inspect <path> --output-root <dir> --json
 uv run dataown verify <run-dir> --json
 uv run dataown analyze <path> --output-root <dir> --json
 uv run dataown mcp --root <dir>             # stdio MCP server
+uv run python scripts/make_demo.py .scratch/demo   # realistic demo + report.html
+uv run --with playwright python scripts/check_report_browser.py <report.html>
+uv run python scripts/benchmark.py .scratch/bench  # scale evidence
 ```
 
 CI (`.github/workflows/ci.yml`) runs the same checks on Windows, Linux and

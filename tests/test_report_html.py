@@ -20,7 +20,9 @@ def data_dir(tmp_path: Path) -> Path:
     (root / "hr").mkdir(parents=True)
     rows = ['id,"<script>alert(1)</script>",amount,placed,region']
     for i in range(1, 41):
-        rows.append(f"{i},x{i % 3},{i * 2.5},2026-{(i % 12) + 1:02d}-03,{'north' if i % 3 else 'south'}")
+        rows.append(
+            f"{i},x{i % 3},{i * 2.5},2026-{(i % 12) + 1:02d}-03,{'north' if i % 3 else 'south'}"
+        )
     (root / "orders_2026.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     (root / "hr" / "salaries_jane.csv").write_text("band,count\nA,3\nB,5\n", encoding="utf-8")
     (root / "notes.md").write_text(

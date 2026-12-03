@@ -1,8 +1,9 @@
 """Read-only discovery of input files.
 
 Files are opened in binary read mode only, hashed in streaming chunks, and never
-modified. Symbolic links and anything that resolves outside the source root are
-skipped, as are DataOwn's own output folders.
+modified. Symbolic links, junctions and anything that resolves outside the source
+root are skipped, as are DataOwn's own output folders. Paths longer than Windows'
+260-character limit are handled through ``ingest.paths.io_path``.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from dataown.domain.canonical import REPORT_DIR_NAME
 from dataown.domain.models import SourceAsset, SourceKind
+from dataown.ingest.paths import display_path, io_path, real_inside
 
 STRUCTURED_FORMATS = {
     ".csv": "csv",
@@ -47,40 +49,47 @@ def classify(path: Path) -> tuple[SourceKind, str]:
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
+    with io_path(path).open("rb") as handle:
         while chunk := handle.read(_CHUNK):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _is_link(path: Path) -> bool:
+    junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or bool(junction and junction())
 
 
 def _walk(root: Path) -> Iterator[Path]:
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         current = Path(dirpath)
         dirnames[:] = sorted(
-            d for d in dirnames if d not in SKIPPED_DIR_NAMES and not (current / d).is_symlink()
+            d for d in dirnames if d not in SKIPPED_DIR_NAMES and not _is_link(current / d)
         )
         for name in sorted(filenames):
             yield current / name
 
 
 def discover(source: Path) -> tuple[Path, list[SourceAsset]]:
-    """Return the resolved source root and one asset per regular file, sorted by path.
+    """Return the source root (normal form) and one asset per regular file, sorted by path.
 
     ``source`` may be a single file or a directory.
     """
-    resolved = source.resolve(strict=True)
-    if resolved.is_file():
-        root, candidates = resolved.parent, [resolved]
+    long_source = io_path(source)
+    if not long_source.exists():
+        raise FileNotFoundError(f"{source} does not exist")
+    if long_source.is_file():
+        long_root, candidates = long_source.parent, [long_source]
     else:
-        root, candidates = resolved, list(_walk(resolved))
+        long_root, candidates = long_source, list(_walk(long_source))
 
     assets: list[SourceAsset] = []
     for path in candidates:
-        if path.is_symlink() or not path.is_file():
+        if _is_link(path) or not path.is_file():
             continue
-        if not path.resolve().is_relative_to(root):
+        if not real_inside(path, long_root):
             continue
-        rel = path.relative_to(root).as_posix()
+        rel = path.relative_to(long_root).as_posix()
         kind, fmt = classify(path)
         try:
             size = path.stat().st_size
@@ -92,4 +101,4 @@ def discover(source: Path) -> tuple[Path, list[SourceAsset]]:
             continue
         assets.append(SourceAsset(path=rel, kind=kind, format=fmt, size_bytes=size, sha256=digest))
     assets.sort(key=lambda a: a.path)
-    return root, assets
+    return display_path(long_root), assets

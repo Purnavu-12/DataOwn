@@ -55,9 +55,9 @@ own tool approval controls the agent's shell.
 
 | Role | Runs as | Hands back |
 |---|---|---|
-| Profiler | One sandboxed subprocess per structured file, up to 4 in parallel | `SourceProfile` (MEASURED) or a quarantine reason |
+| Extractor | Sandboxed subprocesses, up to 8 files each, up to 4 in parallel | `SourceProfile` per table or sheet (MEASURED), `DocumentProfile` (EXTRACTED), or a quarantine reason |
 | Verifier | Parent process | Accept, or quarantine with the failed checks |
-| Batch analyst | Deterministic analyst; or an external coding-agent sub-agent via `get_batch` / `submit_batch_analysis` | Findings citing packet ids of its own batch |
+| Batch analyst | Deterministic analyst; optionally a local Ollama model (`--analyst`); or an external coding-agent sub-agent via `get_batch` / `submit_batch_analysis` | Findings citing packet ids of its own batch |
 | Synthesizer | Parent process | Merged findings per 5 or 10 children, totals recomputed from facts, `parent_root_ids` |
 
 A failing profiler becomes an `Error` node and the run continues. External
@@ -116,8 +116,11 @@ Tests: `tests/test_mcp.py` (including a real stdio subprocess), `tests/test_skil
 
 ## 06 Sandboxed code execution
 
-**What runs.** `python -I -m dataown.sandbox.worker`, one process per file, executing
-DataOwn's fixed profiling SQL in DuckDB. No agent-supplied code or SQL is ever executed.
+**What runs.** `python -I -m dataown.sandbox.worker`, up to 8 files per process, each with
+its own locked DuckDB connection, executing DataOwn's fixed profiling SQL. Workbooks are
+converted sheet by sheet to CSV inside the job's spill folder; PDF, DOCX, Markdown and text
+are parsed there too, and text is redacted before it leaves. No agent-supplied code or SQL
+is ever executed. The spill folder is deleted after extraction.
 
 **Isolation.** Isolated interpreter, scrubbed environment, working directory inside the
 run, JSON job on stdin, wall-clock timeout with kill, 4 MiB output cap. DuckDB is locked:
@@ -128,12 +131,22 @@ re-enabling access are all refused (tested).
 
 **Checked before acting.** The parent accepts a result only if it parses as
 `SourceProfile`, describes the requested file and hash, satisfies invariants
-(nulls ≤ rows, distinct ≤ non-null rows, top-value counts ≤ non-null rows, no values for
-sensitive columns), and, for CSV/TSV, matches an independent row count from Python's
-`csv` module. Otherwise the file is quarantined, and nothing enters the graph or cache.
+(nulls ≤ rows, distinct ≤ non-null rows, top-value and histogram counts consistent,
+quartiles ordered, no values or distributions for sensitive columns), and matches an
+independent count where one exists: CSV/TSV rows via Python's `csv` module, XLSX rows per
+sheet via openpyxl, Markdown/text words from the raw file. Document excerpts are re-scanned
+and rejected if any identifier survived redaction. Otherwise the file is quarantined, and nothing enters the graph or cache.
 
 **Limit.** This is process and engine isolation, not an OS security boundary. On Windows
 there is no per-process memory rlimit; DuckDB's `memory_limit` bounds the worker.
 
 Code: `sandbox/runner.py`, `sandbox/worker.py`, `analytics/verify_profile.py`.
 Tests: `tests/test_sandbox.py` (10).
+
+## Outputs for people
+
+Every `analyze` run writes `report.html`: one offline file with charts, a lineage graph
+where clicking a finding lights everything it rests on, and a timeline scrubber that
+replays the run. Its Content-Security-Policy blocks all network access and any script
+but its own pinned one. Files appear as aliases unless `--show-paths` is given, and even
+then names that look personal stay hidden. Details: `design-notes/0005-reports-documents-scale.md`.

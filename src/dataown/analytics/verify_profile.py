@@ -44,8 +44,11 @@ def independent_sheet_rows(path: Path) -> dict[str, int]:
     try:
         counts = {}
         for ws in book.worksheets:
-            rows = [r for r in ws.iter_rows(values_only=True)
-                    if r is not None and not all(v is None or v == "" for v in r)]
+            rows = [
+                r
+                for r in ws.iter_rows(values_only=True)
+                if r is not None and not all(v is None or v == "" for v in r)
+            ]
             if rows:
                 counts[str(ws.title)] = len(rows) - 1
         return counts
@@ -66,8 +69,14 @@ def _table_problems(p: SourceProfile) -> list[str]:
             problems.append(f"{c.name}: distinct exceeds non-null rows")
         if sum(n for _, n in c.top_values) > max(non_null, 0):
             problems.append(f"{c.name}: top-value counts exceed non-null rows")
-        if c.sensitive and (c.top_values or c.histogram or c.quantiles or c.monthly
-                            or c.min is not None or c.max is not None):
+        if c.sensitive and (
+            c.top_values
+            or c.histogram
+            or c.quantiles
+            or c.monthly
+            or c.min is not None
+            or c.max is not None
+        ):
             problems.append(f"{c.name}: sensitive column leaked values")
         if c.histogram and sum(n for _, _, n in c.histogram) != non_null:
             problems.append(f"{c.name}: histogram does not cover every non-null value")

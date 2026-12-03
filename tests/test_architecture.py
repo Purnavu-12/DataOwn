@@ -13,12 +13,12 @@ PKG = Path(__file__).resolve().parents[1] / "src" / "dataown"
 ALLOWED: dict[str, set[str]] = {
     "domain": {"domain"},
     "storage": {"domain", "storage"},
-    "ingest": {"domain"},
+    "ingest": {"domain", "ingest"},
     "lineage": {"domain"},
     "reporting": {"domain", "reporting"},
     "privacy": {"domain"},
     "pipeline": {"domain", "pipeline", "privacy"},
-    "analytics": {"domain", "privacy"},
+    "analytics": {"domain", "privacy", "ingest"},
     # The sandbox worker runs isolated; it may only use privacy rules.
     "sandbox": {"privacy", "sandbox"},
     "application": {

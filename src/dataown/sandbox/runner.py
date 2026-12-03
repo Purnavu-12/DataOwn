@@ -58,7 +58,7 @@ def run_jobs(
         return [SandboxOutcome(False, None, reason, time.monotonic() - started) for _ in jobs]
 
     try:
-        proc = subprocess.run(  # noqa: S603 - fixed argv, no shell, no agent input
+        proc = subprocess.run(
             [sys.executable, "-I", "-m", "dataown.sandbox.worker"],
             input=json.dumps({"jobs": jobs}).encode("utf-8"),
             capture_output=True,

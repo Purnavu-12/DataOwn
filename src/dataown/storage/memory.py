@@ -122,6 +122,7 @@ class MemoryStore(GuardedDir):
     def store_extraction(
         self, result: list[SourceProfile] | DocumentProfile, profiler: str, policy: str
     ) -> None:
+        body: dict[str, Any]
         if isinstance(result, DocumentProfile):
             sha, body = result.sha256, {"document": result.model_dump(mode="json")}
         else:

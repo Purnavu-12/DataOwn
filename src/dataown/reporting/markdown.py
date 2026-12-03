@@ -121,8 +121,13 @@ def render_analysis_report(
             f" (evidence {cites})"
         )
     if tables:
-        lines += ["", "## Tables", "", "| Alias | Path | Sheet | Rows | Columns | Sensitive columns |",
-                  "|---|---|---|---:|---:|---|"]
+        lines += [
+            "",
+            "## Tables",
+            "",
+            "| Alias | Path | Sheet | Rows | Columns | Sensitive columns |",
+            "|---|---|---|---:|---:|---|",
+        ]
         for key in sorted(tables):
             t = tables[key]
             sens = ", ".join(c.name for c in t.columns if c.sensitive) or "none"
@@ -131,8 +136,13 @@ def render_analysis_report(
                 f" | {t.row_count:,} | {len(t.columns)} | {_escape(sens)} |"
             )
     if documents:
-        lines += ["", "## Documents", "", "| Alias | Path | Pages | Words | Sections | Redacted |",
-                  "|---|---|---:|---:|---:|---:|"]
+        lines += [
+            "",
+            "## Documents",
+            "",
+            "| Alias | Path | Pages | Words | Sections | Redacted |",
+            "|---|---|---:|---:|---:|---:|",
+        ]
         for path in sorted(documents):
             d = documents[path]
             lines.append(
@@ -140,8 +150,13 @@ def render_analysis_report(
                 f" | {d.words:,} | {len(d.sections)} | {sum(d.redactions.values())} |"
             )
     if sensitive_names:
-        lines += ["", "## File names that may identify people", "",
-                  "These names are replaced by aliases in `report.html` and model batches.", ""]
+        lines += [
+            "",
+            "## File names that may identify people",
+            "",
+            "These names are replaced by aliases in `report.html` and model batches.",
+            "",
+        ]
         lines += [f"- `{_escape(p)}`: {_escape(r)}" for p, r in sorted(sensitive_names.items())]
     if quarantined:
         lines += ["", "## Quarantined", ""]

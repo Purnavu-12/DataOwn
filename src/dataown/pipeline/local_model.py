@@ -120,8 +120,14 @@ class OllamaAnalyst:
             raw = parsed.get("findings", []) if isinstance(parsed, dict) else []
         except (ModelUnavailable, json.JSONDecodeError, AttributeError) as exc:
             return [], CallRecord(batch.id, prompt_hash, None, 0, 0, type(exc).__name__)
-        accepted, problems = validate_external(batch, raw if isinstance(raw, list) else [],
-                                               self.name)
-        return accepted, CallRecord(batch.id, prompt_hash,
-                                    hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                                    len(accepted), len(problems), None)
+        accepted, problems = validate_external(
+            batch, raw if isinstance(raw, list) else [], self.name
+        )
+        return accepted, CallRecord(
+            batch.id,
+            prompt_hash,
+            hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            len(accepted),
+            len(problems),
+            None,
+        )

@@ -82,8 +82,14 @@ def packets_for(profile: SourceProfile, alias: str, key: str | None = None) -> l
         if c.sensitive:
             p["sensitive"] = c.sensitive_reason
         else:
-            p.update({"min": c.min, "max": c.max, "mean": _round(c.mean),
-                      "top": [list(t) for t in c.top_values]})
+            p.update(
+                {
+                    "min": c.min,
+                    "max": c.max,
+                    "mean": _round(c.mean),
+                    "top": [list(t) for t in c.top_values],
+                }
+            )
             if c.quantiles is not None:
                 p["quantiles"] = [_round(q) for q in c.quantiles]
                 p["stddev"] = _round(c.stddev)
@@ -94,22 +100,41 @@ def packets_for(profile: SourceProfile, alias: str, key: str | None = None) -> l
                 p["monthly"] = [list(m) for m in c.monthly]
         out.append(Packet(_pid(p), key, p))
     if profile.correlations:
-        corr = {"kind": "correlations", "source": alias, "content": profile.sha256[:16],
-                "pairs": [[r.a, r.b, _round(r.r)] for r in profile.correlations]}
+        corr = {
+            "kind": "correlations",
+            "source": alias,
+            "content": profile.sha256[:16],
+            "rows": profile.row_count,
+            "pairs": [[r.a, r.b, _round(r.r)] for r in profile.correlations],
+        }
         out.append(Packet(_pid(corr), key, corr))
     return out
 
 
 def document_packets(doc: DocumentProfile, alias: str) -> list[Packet]:
     """A summary packet plus one packet per redacted section."""
-    summary = {"kind": "document", "source": alias, "format": doc.format, "pages": doc.pages,
-               "words": doc.words, "sections": len(doc.sections) + doc.sections_truncated,
-               "redactions": dict(sorted(doc.redactions.items())), "content": doc.sha256[:16]}
+    summary = {
+        "kind": "document",
+        "source": alias,
+        "format": doc.format,
+        "pages": doc.pages,
+        "words": doc.words,
+        "sections": len(doc.sections) + doc.sections_truncated,
+        "redactions": dict(sorted(doc.redactions.items())),
+        "content": doc.sha256[:16],
+    }
     out = [Packet(_pid(summary), doc.path, summary)]
     for s in doc.sections:
-        p = {"kind": "section", "source": alias, "content": doc.sha256[:16],
-             "locator": s.locator, "heading": s.heading, "words": s.words,
-             "numbers": s.numbers, "excerpt": s.excerpt}
+        p = {
+            "kind": "section",
+            "source": alias,
+            "content": doc.sha256[:16],
+            "locator": s.locator,
+            "heading": s.heading,
+            "words": s.words,
+            "numbers": s.numbers,
+            "excerpt": s.excerpt,
+        }
         out.append(Packet(_pid(p), doc.path, p))
     return out
 

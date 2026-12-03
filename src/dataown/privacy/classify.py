@@ -63,7 +63,9 @@ def _luhn(number: str) -> bool:
     return checksum % 10 == 0
 
 
-_DATE_LIKE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?([+-]\d{2}:?\d{2}|Z)?$")
+_DATE_LIKE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?([+-]\d{2}:?\d{2}|Z)?$"
+)
 
 
 def value_reason(value: str) -> str | None:

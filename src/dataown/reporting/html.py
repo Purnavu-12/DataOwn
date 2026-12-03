@@ -260,7 +260,9 @@ def _json_block(value: Any) -> str:
 
 
 def _label_map(
-    assets: list[SourceAsset], aliases: dict[str, str], show_paths: bool,
+    assets: list[SourceAsset],
+    aliases: dict[str, str],
+    show_paths: bool,
     sensitive_names: dict[str, str],
 ) -> dict[str, str]:
     labels: dict[str, str] = {}
@@ -314,8 +316,10 @@ def _lineage(graph: LineageGraph, labels: dict[str, str]) -> tuple[str, dict[str
         offset = (rows - len(col)) * ROW_H / 2
         for ri, nid in enumerate(col):
             pos[nid] = (16 + ci * COL_W, 40 + offset + ri * ROW_H)
-    parts = [f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
-             'role="group" aria-label="Lineage graph">']
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+        'role="group" aria-label="Lineage graph">'
+    ]
     for ci, (title, _) in enumerate(COLUMN_TYPES):
         parts.append(f'<text class="colhead" x="{16 + ci * COL_W}" y="22">{escape(title)}</text>')
     for s, t in sorted(shown_edges):
@@ -325,19 +329,30 @@ def _lineage(graph: LineageGraph, labels: dict[str, str]) -> tuple[str, dict[str
         # edges point from a node to what it derives from (right to left)
         sx, tx = x1, x2 + COL_W - 40
         mid = (sx + tx) / 2
-        parts.append(f'<path class="edge" data-s="{escape(s)}" data-t="{escape(t)}" '
-                     f'd="M{sx:.0f},{y1 + 9:.0f} C{mid:.0f},{y1 + 9:.0f} {mid:.0f},{y2 + 9:.0f} '
-                     f'{tx:.0f},{y2 + 9:.0f}"/>')
-    stage_of = {NodeType.SOURCE_ASSET: "source", NodeType.ERROR: "err", NodeType.PROFILE: "fact",
-                NodeType.BATCH_ANALYSIS: "batch", NodeType.SYNTHESIS: "synth",
-                NodeType.REPORT_ROOT: "root", NodeType.PRIOR_REPORT_ROOT: "prior"}
+        parts.append(
+            f'<path class="edge" data-s="{escape(s)}" data-t="{escape(t)}" '
+            f'd="M{sx:.0f},{y1 + 9:.0f} C{mid:.0f},{y1 + 9:.0f} {mid:.0f},{y2 + 9:.0f} '
+            f'{tx:.0f},{y2 + 9:.0f}"/>'
+        )
+    stage_of = {
+        NodeType.SOURCE_ASSET: "source",
+        NodeType.ERROR: "err",
+        NodeType.PROFILE: "fact",
+        NodeType.BATCH_ANALYSIS: "batch",
+        NodeType.SYNTHESIS: "synth",
+        NodeType.REPORT_ROOT: "root",
+        NodeType.PRIOR_REPORT_ROOT: "prior",
+    }
     for ci, col in enumerate(columns):
         for nid in col:
             n = by_id[nid]
             x, y = pos[nid]
             label = _display_label(n.label, labels)
-            src = n.attributes.get("path") if n.type in (NodeType.PROFILE, NodeType.SOURCE_ASSET,
-                                                         NodeType.ERROR) else None
+            src = (
+                n.attributes.get("path")
+                if n.type in (NodeType.PROFILE, NodeType.SOURCE_ASSET, NodeType.ERROR)
+                else None
+            )
             if n.type is NodeType.ERROR and src is None:
                 src = n.label.split(": ", 1)[-1]
             if n.type is NodeType.BATCH_ANALYSIS:
@@ -348,14 +363,17 @@ def _lineage(graph: LineageGraph, labels: dict[str, str]) -> tuple[str, dict[str
             cls = "node err" if n.type is NodeType.ERROR else "node"
             src_label = labels.get(str(src), "source") if src else None
             src_attr = f' data-src="{escape(src_label)}"' if src_label else ""
-            parts.append(f'<g class="{cls}" data-id="{escape(nid)}" data-col="{ci}" '
-                         f'data-stage="{stage_of[n.type]}"{src_attr} data-label="{escape(label)}">'
-                         f'<rect x="{x}" y="{y}" width="{COL_W - 40}" height="18" rx="2"/>'
-                         f'<text x="{x + 7}" y="{y + 13}">{escape(short)}</text>'
-                         f"<title>{escape(label)} · {escape(n.confidence.value)}</title></g>")
+            parts.append(
+                f'<g class="{cls}" data-id="{escape(nid)}" data-col="{ci}" '
+                f'data-stage="{stage_of[n.type]}"{src_attr} data-label="{escape(label)}">'
+                f'<rect x="{x}" y="{y}" width="{COL_W - 40}" height="18" rx="2"/>'
+                f'<text x="{x + 7}" y="{y + 13}">{escape(short)}</text>'
+                f"<title>{escape(label)} · {escape(n.confidence.value)}</title></g>"
+            )
     for ci, n_hidden in hidden.items():
-        parts.append(f'<text class="colhead" x="{16 + ci * COL_W}" y="{height - 14}">'
-                     f"+{n_hidden} more</text>")
+        parts.append(
+            f'<text class="colhead" x="{16 + ci * COL_W}" y="{height - 14}">+{n_hidden} more</text>'
+        )
     parts.append("</svg>")
     # finding -> display node ids it rests on (its batch, then everything below)
     holders: dict[str, list[str]] = {}
@@ -385,37 +403,49 @@ def _table_card(key: str, t: SourceProfile, name: str, idx: int) -> str:
         tag = ' <span class="tag">withheld</span>' if c.sensitive else ""
         rng = "" if c.sensitive or c.min is None else f"{c.min} … {c.max}"
         q = "" if c.quantiles is None else " / ".join(f"{v:,.4g}" for v in c.quantiles)
-        rows.append(f"<tr><td><code>{escape(c.name)}</code>{tag}</td><td>{escape(c.type)}</td>"
-                    f"<td>{c.null_count:,}</td><td>{c.distinct_approx:,}</td>"
-                    f"<td>{escape(rng[:60])}</td><td>{escape(q)}</td>"
-                    f"<td>{'' if c.outliers is None else f'{c.outliers:,}'}</td></tr>")
-    return (f'<article class="card" id="t-{idx}"><header><h3>{title}</h3>'
-            f'<span class="mono muted">{t.format} · {t.row_count:,} rows · '
-            f"{len(t.columns)} columns</span></header>"
-            f'<div class="charts">{charts or "<p class=muted>No chartable columns.</p>"}</div>'
-            '<div class="tablewrap"><table class="cols"><thead><tr><th>Column</th>'
-            "<th>Type</th><th>Empty</th>"
-            "<th>Distinct</th><th>Range</th><th>p25 / p50 / p75</th><th>Outliers</th></tr></thead>"
-            f"<tbody>{''.join(rows)}</tbody></table></div></article>")
+        rows.append(
+            f"<tr><td><code>{escape(c.name)}</code>{tag}</td><td>{escape(c.type)}</td>"
+            f"<td>{c.null_count:,}</td><td>{c.distinct_approx:,}</td>"
+            f"<td>{escape(rng[:60])}</td><td>{escape(q)}</td>"
+            f"<td>{'' if c.outliers is None else f'{c.outliers:,}'}</td></tr>"
+        )
+    return (
+        f'<article class="card" id="t-{idx}"><header><h3>{title}</h3>'
+        f'<span class="mono muted">{t.format} · {t.row_count:,} rows · '
+        f"{len(t.columns)} columns</span></header>"
+        f'<div class="charts">{charts or "<p class=muted>No chartable columns.</p>"}</div>'
+        '<div class="tablewrap"><table class="cols"><thead><tr><th>Column</th>'
+        "<th>Type</th><th>Empty</th>"
+        "<th>Distinct</th><th>Range</th><th>p25 / p50 / p75</th><th>Outliers</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table></div></article>"
+    )
 
 
 def _document_card(d: DocumentProfile, name: str, idx: int) -> str:
     chart = chart_for_document(d)
     sections = "".join(
         f"<tr><td><code>{escape(s.locator)}</code></td><td>{escape(s.heading)}</td>"
-        f"<td>{s.words:,}</td><td>{escape(s.excerpt[:160])}</td></tr>" for s in d.sections[:40])
-    more = f"<p class=muted>{len(d.sections) - 40} more section(s).</p>" if len(d.sections) > 40 else ""
+        f"<td>{s.words:,}</td><td>{escape(s.excerpt[:160])}</td></tr>"
+        for s in d.sections[:40]
+    )
+    more = (
+        f"<p class=muted>{len(d.sections) - 40} more section(s).</p>"
+        if len(d.sections) > 40
+        else ""
+    )
     red = ", ".join(f"{n} {k}" for k, n in sorted(d.redactions.items())) or "none"
     pages = f"{d.pages} pages · " if d.pages else ""
-    return (f'<article class="card" id="d-{idx}"><header><h3>{escape(name)}</h3>'
-            f'<span class="mono muted">{d.format} · {pages}{d.words:,} words · redacted: '
-            f"{escape(red)}</span></header>"
-            f'<div class="charts">{chart.html(f"dc-{idx}") if chart else ""}</div>'
-            '<div class="tablewrap"><table class="cols"><thead><tr><th>Locator</th>'
-            "<th>Heading</th><th>Words</th>"
-            f"<th>Excerpt (redacted)</th></tr></thead><tbody>{sections}</tbody></table></div>"
-            f"{more}"
-            "</article>")
+    return (
+        f'<article class="card" id="d-{idx}"><header><h3>{escape(name)}</h3>'
+        f'<span class="mono muted">{d.format} · {pages}{d.words:,} words · redacted: '
+        f"{escape(red)}</span></header>"
+        f'<div class="charts">{chart.html(f"dc-{idx}") if chart else ""}</div>'
+        '<div class="tablewrap"><table class="cols"><thead><tr><th>Locator</th>'
+        "<th>Heading</th><th>Words</th>"
+        f"<th>Excerpt (redacted)</th></tr></thead><tbody>{sections}</tbody></table></div>"
+        f"{more}"
+        "</article>"
+    )
 
 
 def render_html(
@@ -443,18 +473,22 @@ def render_html(
     lineage_svg, holders = _lineage(graph, labels)
     by_sev = {k: sum(1 for f in findings if f.severity == k) for k in range(4)}
     serious = [f for f in findings if f.severity >= 2]
-    lead = (f"{len(serious)} finding(s) need attention" if serious else "No warnings were raised")
-    brief = (f"{lead} across {len(tables)} table(s) and {len(documents)} document(s), "
-             f"covering {totals.get('rows', 0):,} rows. "
-             f"{len(quarantined)} file(s) could not be read safely and are listed below. "
-             "Every figure here is computed by DataOwn, not estimated by a model.")
+    lead = f"{len(serious)} finding(s) need attention" if serious else "No warnings were raised"
+    brief = (
+        f"{lead} across {len(tables)} table(s) and {len(documents)} document(s), "
+        f"covering {totals.get('rows', 0):,} rows. "
+        f"{len(quarantined)} file(s) could not be read safely and are listed below. "
+        "Every figure here is computed by DataOwn, not estimated by a model."
+    )
     items = []
     for i, f in enumerate(findings):
         claim = _display_label(f.claim, labels)
-        items.append(f'<li tabindex="0" data-f="{escape(f.id)}" data-n="{i + 1}" '
-                     f'data-sev="{f.severity}"><span class="sev sev-{f.severity}">'
-                     f"{SEVERITY[f.severity]}</span><span>{escape(claim)}"
-                     f'<span class="conf">{f.confidence.value}</span></span></li>')
+        items.append(
+            f'<li tabindex="0" data-f="{escape(f.id)}" data-n="{i + 1}" '
+            f'data-sev="{f.severity}"><span class="sev sev-{f.severity}">'
+            f"{SEVERITY[f.severity]}</span><span>{escape(claim)}"
+            f'<span class="conf">{f.confidence.value}</span></span></li>'
+        )
     cards = []
     for idx, key in enumerate(sorted(tables)):
         cards.append(_table_card(key, tables[key], labels.get(tables[key].path, "source"), idx))
@@ -464,31 +498,52 @@ def render_html(
     ev_items = "".join(
         f"<li>{escape(str(e['type']))}"
         f"{' · ' + escape(str(e['data']['source'])) if 'source' in e['data'] else ''}</li>"
-        for e in safe_events)
-    q_rows = "".join(f"<li><code>{escape(labels.get(p, 'source'))}</code>: {escape(r)}</li>"
-                     for p, r in sorted(quarantined.items()))
+        for e in safe_events
+    )
+    q_rows = "".join(
+        f"<li><code>{escape(labels.get(p, 'source'))}</code>: {escape(r)}</li>"
+        for p, r in sorted(quarantined.items())
+    )
     if prior:
         chg = "".join(
             f"<li>{k.capitalize()}: {escape(', '.join(labels.get(p, 'a source') for p in v)) or 'none'}</li>"
-            for k, v in changes.items())
-        since = (f"<p>Compared with run <code>{escape(str(prior['run_id']))}</code> "
-                 f"(root <code>{escape(str(prior['report_root'])[:16])}…</code>).</p><ul>{chg}</ul>")
+            for k, v in changes.items()
+        )
+        since = (
+            f"<p>Compared with run <code>{escape(str(prior['run_id']))}</code> "
+            f"(root <code>{escape(str(prior['report_root'])[:16])}…</code>).</p><ul>{chg}</ul>"
+        )
     else:
         since = "<p class=muted>No previous run on this source folder.</p>"
     data = {"findings": holders, "events": safe_events}
     script_hash = base64.b64encode(hashlib.sha256(JS.encode("utf-8")).digest()).decode("ascii")
-    csp = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
-           f"script-src 'sha256-{script_hash}'; base-uri 'none'; form-action 'none'")
-    figures = "".join(f"<div><b>{v}</b><span>{escape(k)}</span></div>" for k, v in [
-        ("files", f"{len(assets):,}"), ("tables", f"{len(tables):,}"),
-        ("rows", f"{totals.get('rows', 0):,}"), ("documents", f"{len(documents):,}"),
-        ("findings", f"{len(findings):,}"), ("warnings", f"{by_sev[2] + by_sev[3]:,}"),
-        ("quarantined", f"{len(quarantined):,}")])
-    stamp = ('<span class="stamp">SOURCES UNCHANGED</span>' if sources_unchanged else
-             '<span class="stamp" style="color:var(--crit);border-color:var(--crit)">'
-             "SOURCES CHANGED DURING RUN</span>")
-    names_note = ("Real file names shown, except names that may identify people."
-                  if show_paths else "Files appear as aliases. Re-run with --show-paths to name them.")
+    csp = (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+        f"script-src 'sha256-{script_hash}'; base-uri 'none'; form-action 'none'"
+    )
+    figures = "".join(
+        f"<div><b>{v}</b><span>{escape(k)}</span></div>"
+        for k, v in [
+            ("files", f"{len(assets):,}"),
+            ("tables", f"{len(tables):,}"),
+            ("rows", f"{totals.get('rows', 0):,}"),
+            ("documents", f"{len(documents):,}"),
+            ("findings", f"{len(findings):,}"),
+            ("warnings", f"{by_sev[2] + by_sev[3]:,}"),
+            ("quarantined", f"{len(quarantined):,}"),
+        ]
+    )
+    stamp = (
+        '<span class="stamp">SOURCES UNCHANGED</span>'
+        if sources_unchanged
+        else '<span class="stamp" style="color:var(--crit);border-color:var(--crit)">'
+        "SOURCES CHANGED DURING RUN</span>"
+    )
+    names_note = (
+        "Real file names shown, except names that may identify people."
+        if show_paths
+        else "Files appear as aliases. Re-run with --show-paths to name them."
+    )
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="{csp}">
@@ -510,7 +565,7 @@ def render_html(
 <div class="filters" role="group" aria-label="Filter by severity">
 <button data-min="0" aria-pressed="true">all</button><button data-min="1" aria-pressed="false">notes+</button>
 <button data-min="2" aria-pressed="false">warnings+</button></div>
-<ol class="findings">{''.join(items) or '<li>No findings.</li>'}</ol>
+<ol class="findings">{"".join(items) or "<li>No findings.</li>"}</ol>
 <p class="muted">Select a finding to trace it through the lineage graph.</p></section>
 
 <section><h2><span class="no">03</span>Lineage &amp; timeline</h2>
@@ -524,10 +579,10 @@ def render_html(
 <div id="live" class="sr" aria-live="polite"></div>
 <ol class="events">{ev_items}</ol></section>
 
-<section><h2><span class="no">04</span>Sources</h2><div class="sources">{''.join(cards) or '<p class=muted>No tables or documents were extracted.</p>'}</div></section>
+<section><h2><span class="no">04</span>Sources</h2><div class="sources">{"".join(cards) or "<p class=muted>No tables or documents were extracted.</p>"}</div></section>
 
 <section><h2><span class="no">05</span>Quarantined &amp; changes</h2>
-{f'<ul>{q_rows}</ul>' if q_rows else '<p class=muted>Nothing was quarantined.</p>'}
+{f"<ul>{q_rows}</ul>" if q_rows else "<p class=muted>Nothing was quarantined.</p>"}
 {since}</section>
 
 <section><h2><span class="no">06</span>Integrity</h2>

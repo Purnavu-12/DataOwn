@@ -23,11 +23,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-PROFILER = "duckdb-profile-v2"
+PROFILER = "duckdb-profile-v3"
 DOC_PROFILER = "doc-extract-v1"
 READERS = {
-    "csv": "read_csv({p}, header=true, sample_size=-1)",
-    "tsv": "read_csv({p}, header=true, delim='\t', sample_size=-1)",
+    "csv": "read_csv({p}, header=true, sample_size=-1, buffer_size={buf})",
+    "tsv": "read_csv({p}, header=true, delim='\t', sample_size=-1, buffer_size={buf})",
     "json": "read_json_auto({p})",
     "ndjson": "read_json_auto({p}, format='newline_delimited')",
     "parquet": "read_parquet({p})",
@@ -35,8 +35,19 @@ READERS = {
 TABLE_FORMATS = (*READERS, "xlsx")
 DOCUMENT_FORMATS = ("pdf", "docx", "markdown", "text")
 NUMERIC = (
-    "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "FLOAT", "DOUBLE", "DECIMAL",
-    "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "REAL",
+    "TINYINT",
+    "SMALLINT",
+    "INTEGER",
+    "BIGINT",
+    "HUGEINT",
+    "FLOAT",
+    "DOUBLE",
+    "DECIMAL",
+    "UTINYINT",
+    "USMALLINT",
+    "UINTEGER",
+    "UBIGINT",
+    "REAL",
 )
 TEMPORAL = ("DATE", "TIMESTAMP")
 HIST_BINS = 10
@@ -79,11 +90,36 @@ def _connect(path: str, spill: str, memory_limit: str, threads: int) -> Any:
     return con
 
 
-def _load(con: Any, path: str, fmt: str) -> None:
+def memory_bytes(limit: str) -> int:
+    """Parse a DuckDB-style size such as "512MB", "1GiB" or "64 MB"."""
+    text = limit.strip().upper().replace(" ", "")
+    units = {
+        "KIB": 1 << 10,
+        "MIB": 1 << 20,
+        "GIB": 1 << 30,
+        "TIB": 1 << 40,
+        "KB": 10**3,
+        "MB": 10**6,
+        "GB": 10**9,
+        "TB": 10**12,
+        "B": 1,
+    }
+    for unit, scale in units.items():
+        if text.endswith(unit):
+            return int(float(text[: -len(unit)]) * scale)
+    return int(float(text))
+
+
+def csv_buffer(limit: str) -> int:
+    """CSV read buffer: an eighth of the memory cap, 2-32 MiB, so loading fits any cap."""
+    return max(2 << 20, min(32 << 20, memory_bytes(limit) // 8))
+
+
+def _load(con: Any, path: str, fmt: str, memory_limit: str = "512MB") -> None:
     """Materialize the source once into a disk-backed table, so every query scans it cheaply."""
     import duckdb
 
-    reader = READERS[fmt].format(p=_literal(path))
+    reader = READERS[fmt].format(p=_literal(path), buf=csv_buffer(memory_limit))
     if fmt == "parquet":
         con.execute(f"CREATE VIEW src AS SELECT * FROM {reader}")
         return
@@ -138,17 +174,21 @@ def _column(con: Any, name: str, col_type: str, rows: int, top_k: int) -> dict[s
         out["quantiles"] = [p25, p50, p75]
         iqr = p75 - p25
         low_fence, high_fence = p25 - 1.5 * iqr, p75 + 1.5 * iqr
-        out["outliers"] = int(con.execute(
-            f"SELECT count(*) FROM src WHERE {q} < ? OR {q} > ?", [low_fence, high_fence]
-        ).fetchone()[0])
+        out["outliers"] = int(
+            con.execute(
+                f"SELECT count(*) FROM src WHERE {q} < ? OR {q} > ?", [low_fence, high_fence]
+            ).fetchone()[0]
+        )
         fmin, fmax = con.execute(f"SELECT min({q})::DOUBLE, max({q})::DOUBLE FROM src").fetchone()
         if fmax > fmin:
             width = (fmax - fmin) / HIST_BINS
-            counts = dict(con.execute(
-                f"SELECT least(floor(({q}::DOUBLE - ?) / ?)::INTEGER, {HIST_BINS - 1}) AS b,"
-                f" count(*) FROM src WHERE {q} IS NOT NULL GROUP BY 1",
-                [fmin, width],
-            ).fetchall())
+            counts = dict(
+                con.execute(
+                    f"SELECT least(floor(({q}::DOUBLE - ?) / ?)::INTEGER, {HIST_BINS - 1}) AS b,"
+                    f" count(*) FROM src WHERE {q} IS NOT NULL GROUP BY 1",
+                    [fmin, width],
+                ).fetchall()
+            )
             out["histogram"] = [
                 [fmin + i * width, fmin + (i + 1) * width, int(counts.get(i, 0))]
                 for i in range(HIST_BINS)
@@ -166,7 +206,7 @@ def _column(con: Any, name: str, col_type: str, rows: int, top_k: int) -> dict[s
 
 def _correlations(con: Any, columns: list[dict[str, Any]]) -> list[dict[str, Any]]:
     nums = [c["name"] for c in columns if c.get("quantiles") is not None][:MAX_CORR_COLUMNS]
-    pairs = [(a, b) for i, a in enumerate(nums) for b in nums[i + 1:]]
+    pairs = [(a, b) for i, a in enumerate(nums) for b in nums[i + 1 :]]
     if not pairs:
         return []
     exprs = ", ".join(f"corr({_quote(a)}::DOUBLE, {_quote(b)}::DOUBLE)" for a, b in pairs)
@@ -225,8 +265,10 @@ def _xlsx_to_csv(path: str, spill: Path) -> list[tuple[str, Path]]:
                 for row in rows:
                     if row is None or all(v is None or v == "" for v in row):
                         continue
-                    cells = ["" if v is None else (v.isoformat() if hasattr(v, "isoformat")
-                                                   else v) for v in row[:width]]
+                    cells = [
+                        "" if v is None else (v.isoformat() if hasattr(v, "isoformat") else v)
+                        for v in row[:width]
+                    ]
                     writer.writerow(cells + [""] * (width - len(cells)))
             out.append((str(ws.title), target))
     finally:
@@ -245,7 +287,7 @@ def run_table(job: dict[str, Any]) -> list[dict[str, Any]]:
     if fmt != "xlsx":
         con = _connect(job["path"], spill.as_posix(), mem, threads)
         try:
-            _load(con, job["path"], fmt)
+            _load(con, job["path"], fmt, mem)
             return [_profile_table(con, job, fmt, None)]
         finally:
             con.close()
@@ -255,7 +297,7 @@ def run_table(job: dict[str, Any]) -> list[dict[str, Any]]:
         sheet_spill.mkdir(exist_ok=True)
         con = _connect(csv_path.as_posix(), sheet_spill.as_posix(), mem, threads)
         try:
-            _load(con, csv_path.as_posix(), "csv")
+            _load(con, csv_path.as_posix(), "csv", mem)
             profiles.append(_profile_table(con, job, "xlsx", title))
         finally:
             con.close()
@@ -286,7 +328,8 @@ def _section(locator: str, heading: str, text: str, redactions: dict[str, int]) 
 def _text_sections(text: str, markdown: bool) -> list[tuple[str, str, str]]:
     lines = text.splitlines()
     sections: list[tuple[str, str, str]] = []
-    start, heading, buf = 1, "", []
+    start, heading = 1, ""
+    buf: list[str] = []
     for n, line in enumerate(lines, 1):
         is_heading = markdown and re.match(r"^#{1,6}\s+\S", line)
         long_block = not markdown and len(buf) >= 40 and not line.strip()
@@ -320,7 +363,8 @@ def _docx_sections(path: str) -> list[tuple[str, str, str]]:
 
     doc = Document(path)
     out: list[tuple[str, str, str]] = []
-    start, heading, buf = 1, "", []
+    start, heading = 1, ""
+    buf: list[str] = []
     paragraphs = doc.paragraphs
     for n, p in enumerate(paragraphs, 1):
         style = (p.style.name if p.style is not None else "") or ""

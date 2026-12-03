@@ -135,3 +135,28 @@ def test_run_directory_name_is_valid_on_windows(mixed_sources: Path, tmp_path: P
 
     assert not set(run.run_dir.name) & set('<>:"/\\|?*')
     assert sys.platform != "win32" or len(str(run.run_dir)) < 260
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows MAX_PATH behaviour")
+def test_sources_beyond_the_windows_path_limit_are_analyzed(tmp_path: Path) -> None:
+    """Regression: LongPathsEnabled=0 made files under paths over 260 characters invisible."""
+    from dataown.application.analyze import analyze_sources
+    from dataown.application.verify import verify_run
+
+    deep = tmp_path / "src"
+    while len(str(deep)) < 290:
+        deep = deep / ("level_" + "x" * 24)
+    long_deep = "\\\\?\\" + str(deep)
+    os.makedirs(long_deep)
+    with open(long_deep + "\\table.csv", "w", encoding="utf-8") as handle:
+        handle.write("id,amount\n1,10\n2,20\n3,30\n")
+    with open(long_deep + "\\memo.md", "w", encoding="utf-8") as handle:
+        handle.write("# Memo\nShort.\n")
+
+    r = analyze_sources(tmp_path / "src", output_root=tmp_path / "out")
+
+    assert len(str(deep / "table.csv")) > 260
+    assert sorted(a.path.rsplit("/", 1)[-1] for a in r.assets) == ["memo.md", "table.csv"]
+    assert r.quarantined == [] and r.status == "complete"
+    assert any("has 3 rows" in f.claim for f in r.findings)
+    assert verify_run(r.run_dir).ok

@@ -62,7 +62,7 @@ def synthesize(
             for g in group:
                 for f in g.findings:
                     seen.setdefault(f.id, f)
-            findings = tuple(sorted(seen.values(), key=lambda f: (-f.severity, f.id)))
+            findings = tuple(sorted(seen.values(), key=lambda f: (-f.severity, f.claim)))
             totals = totals_for(sources, rows_by_source, findings)
             # Verification: coverage is the union of children; nothing dropped or invented.
             child_ids = {f.id for g in group for f in g.findings}

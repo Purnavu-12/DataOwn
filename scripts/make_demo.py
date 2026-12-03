@@ -32,8 +32,9 @@ def build(root: Path) -> Path:
         for _ in range(rnd.randint(2, 6)):
             units = rnd.randint(1, 9)
             amount = round(units * rnd.uniform(18, 26), 2)
-            rows.append(f"{oid},{day.isoformat()},{rnd.choice(regions)},{amount},{units},"
-                        f"c{oid}@example.com")
+            rows.append(
+                f"{oid},{day.isoformat()},{rnd.choice(regions)},{amount},{units},c{oid}@example.com"
+            )
             oid += 1
         day += dt.timedelta(days=1)
     rows.append(f"{oid},2026-06-30,north,48250.00,3,big@example.com")  # an outlier

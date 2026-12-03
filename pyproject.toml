@@ -31,6 +31,7 @@ dev = [
     "hypothesis>=6.100",
     "ruff>=0.6",
     "mypy>=1.10",
+    "types-openpyxl>=3.1.5.20261122",
 ]
 
 [build-system]
@@ -58,6 +59,10 @@ ignore = ["S101"]
 # The profiler builds SQL from DuckDB-reported column names (escaped by _quote) and the one
 # parent-chosen file path (escaped literal). No agent or user text reaches these queries.
 "src/dataown/sandbox/worker.py" = ["S608"]
+# Embedded stylesheet, script and HTML template: wrapping them would change the output.
+"src/dataown/reporting/html.py" = ["E501"]
+# Developer scripts: seeded demo data and fixed demo SQL, never user input.
+"scripts/**" = ["S311", "S608", "T201"]
 
 [tool.mypy]
 python_version = "3.11"

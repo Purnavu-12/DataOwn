@@ -174,12 +174,19 @@ def build_server(roots: list[Path]) -> MCPServer:
         }
 
     @server.tool(annotations=writes_report)
-    def analyze(path: str, fan_in: int = 5) -> dict[str, Any]:
-        """Profile and analyze a file or folder (sandboxed, read-only). Returns a summary only."""
+    def analyze(path: str, fan_in: int = 5, analyst: str | None = None) -> dict[str, Any]:
+        """Extract and analyze tables and documents (sandboxed, read-only). Summary only.
+        analyst: optional "ollama:<model>" to add a local model's cited findings."""
         if fan_in not in (5, 10):
             raise ToolError("fan_in must be 5 or 10")
         src = allowed.path(path)
-        r = analyze_sources(src, output_root=_owner_root(allowed, src), fan_in=fan_in)
+        r = _guard(
+            analyze_sources,
+            src,
+            output_root=_owner_root(allowed, src),
+            fan_in=fan_in,
+            analyst=analyst,
+        )
         return _cap(
             {
                 "run_id": r.run_id,

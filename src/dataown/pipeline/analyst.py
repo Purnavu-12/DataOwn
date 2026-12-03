@@ -23,11 +23,14 @@ from dataown.domain.canonical import canonical_json
 from dataown.domain.models import Confidence, Finding
 from dataown.pipeline.packets import Batch
 
-ANALYST = "deterministic-v2"
+ANALYST = "deterministic-v3"
 NULL_RATE_WARN = 0.2
 DOMINANT_SHARE = 0.5
 OUTLIER_SHARE = 0.01
 STRONG_R = 0.8
+MIN_ROWS_FOR_CORRELATION = 10
+MIN_ROWS_FOR_IDENTIFIER = 20
+ID_HINT = ("id", "key", "code", "sku", "uuid", "guid", "number", "no", "ref")
 MAX_CLAIM_CHARS = 500
 MAX_FINDINGS_PER_BATCH = 20
 
@@ -38,12 +41,23 @@ def finding_id(claim: str, evidence: tuple[str, ...]) -> str:
 
 
 def _finding(claim: str, confidence: Confidence, severity: int, pid: str) -> Finding:
-    return Finding(id=finding_id(claim, (pid,)), claim=claim, confidence=confidence,
-                   severity=severity, evidence=(pid,), analyst=ANALYST)
+    return Finding(
+        id=finding_id(claim, (pid,)),
+        claim=claim,
+        confidence=confidence,
+        severity=severity,
+        evidence=(pid,),
+        analyst=ANALYST,
+    )
 
 
 def _fmt(x: float) -> str:
-    return f"{x:,.4g}"
+    """Readable numbers: 48,250 not 4.825e+04; 0.0123 stays precise."""
+    if abs(x) >= 1000:
+        return f"{x:,.0f}"
+    if x == int(x):
+        return f"{int(x)}"
+    return f"{x:.4g}"
 
 
 def _months_between(first: str, last: str) -> int:
@@ -52,57 +66,140 @@ def _months_between(first: str, last: str) -> int:
     return (y2 - y1) * 12 + (m2 - m1) + 1
 
 
+def _float(text: object) -> float | None:
+    try:
+        return float(str(text))
+    except (TypeError, ValueError):
+        return None
+
+
+def _identifier(d: dict[str, Any], col: str, non_null: int, nulls: int) -> bool:
+    """Distinct in every row of a non-trivial table, and not a measurement or a date."""
+    if nulls or non_null < MIN_ROWS_FOR_IDENTIFIER or d["distinct"] < non_null or d.get("monthly"):
+        return False
+    if str(d.get("type", "")).upper().startswith(("DOUBLE", "FLOAT", "DECIMAL", "REAL")):
+        return False
+    words = [w for w in col.lower().replace("-", "_").split("_") if w]
+    return (
+        d.get("quantiles") is None or any(w in ID_HINT for w in words) or col.lower().endswith("id")
+    )
+
+
 def _column(d: dict[str, Any], pid: str) -> list[Finding]:
     out: list[Finding] = []
-    M, I = Confidence.MEASURED, Confidence.INFERRED  # noqa: N806
+    M, INF = Confidence.MEASURED, Confidence.INFERRED
     rows, nulls, col, src = d["rows"], d["nulls"], d["column"], d["source"]
     name = f"{src}.{col}"
     non_null = rows - nulls
     if rows and nulls / rows >= NULL_RATE_WARN:
-        out.append(_finding(f"{name} is {nulls / rows:.0%} empty ({nulls:,} of {rows:,} rows).",
-                            M, 2, pid))
+        out.append(
+            _finding(f"{name} is {nulls / rows:.0%} empty ({nulls:,} of {rows:,} rows).", M, 2, pid)
+        )
     if "sensitive" in d:
-        out.append(_finding(f"{name} looks sensitive ({d['sensitive']}); its values were withheld.",
-                            I, 1, pid))
+        out.append(
+            _finding(
+                f"{name} looks sensitive ({d['sensitive']}); its values were withheld.", INF, 1, pid
+            )
+        )
         return out
-    if non_null >= 2 and d["distinct"] >= non_null and nulls == 0 and not d.get("monthly"):
-        out.append(_finding(f"{name} has a distinct value in every row; it is likely an identifier.",
-                            I, 0, pid))
+    identifier = _identifier(d, col, non_null, nulls)
+    if identifier:
+        out.append(
+            _finding(
+                f"{name} has a distinct value in every row; it is likely an identifier.",
+                INF,
+                0,
+                pid,
+            )
+        )
     top = d.get("top") or []
     if top and non_null >= 4 and top[0][1] / non_null >= DOMINANT_SHARE and d["distinct"] > 1:
-        out.append(_finding(f"{name}: '{top[0][0]}' accounts for {top[0][1] / non_null:.0%}"
-                            " of non-empty values.", M, 1, pid))
+        out.append(
+            _finding(
+                f"{name}: '{top[0][0]}' accounts for {top[0][1] / non_null:.0%}"
+                " of non-empty values.",
+                M,
+                1,
+                pid,
+            )
+        )
     q = d.get("quantiles")
-    if d.get("mean") is not None:
+    if d.get("mean") is not None and not identifier:
         median_txt = f", median {_fmt(q[1])}" if q else ""
-        out.append(_finding(f"{name} ranges from {d['min']} to {d['max']} (mean {_fmt(d['mean'])}"
-                            f"{median_txt}).", M, 0, pid))
-    if q and d.get("outliers"):
+        out.append(
+            _finding(
+                f"{name} ranges from {d['min']} to {d['max']} (mean {_fmt(d['mean'])}"
+                f"{median_txt}).",
+                M,
+                0,
+                pid,
+            )
+        )
+    if q and d.get("outliers") and not identifier:
         n = d["outliers"]
         iqr = q[2] - q[0]
-        if n >= 3 or n / max(non_null, 1) >= OUTLIER_SHARE:
-            out.append(_finding(
-                f"{name} has {n:,} value(s) ({n / max(non_null, 1):.1%}) outside the typical range"
-                f" [{_fmt(q[0] - 1.5 * iqr)}, {_fmt(q[2] + 1.5 * iqr)}].", M, 2, pid))
+        hi, lo = _float(d.get("max")), _float(d.get("min"))
+        extreme = iqr > 0 and (
+            (hi is not None and hi > q[2] + 3 * iqr) or (lo is not None and lo < q[0] - 3 * iqr)
+        )
+        if extreme or n >= 3 or n / max(non_null, 1) >= OUTLIER_SHARE:
+            peak = (
+                f"; the most extreme is {_fmt(hi)}"
+                if extreme and hi is not None and hi > q[2] + 3 * iqr
+                else ""
+            )
+            share = n / max(non_null, 1)
+            share_txt = "<0.1%" if share < 0.001 else f"{share:.1%}"
+            low = q[0] - 1.5 * iqr
+            if lo is not None and lo >= low:
+                low = lo  # no value sits below the lower fence; show the real floor
+            out.append(
+                _finding(
+                    f"{name} has {n:,} value(s) ({share_txt}) outside the typical range"
+                    f" [{_fmt(low)}, {_fmt(q[2] + 1.5 * iqr)}]{peak}.",
+                    M,
+                    2 if extreme or n >= 3 else 1,
+                    pid,
+                )
+            )
     sd = d.get("stddev")
     if q and sd and d.get("mean") is not None and abs(d["mean"] - q[1]) > 0.5 * sd:
         side = "right" if d["mean"] > q[1] else "left"
-        out.append(_finding(f"{name} is {side}-skewed: mean {_fmt(d['mean'])} vs median"
-                            f" {_fmt(q[1])}.", M, 1, pid))
+        out.append(
+            _finding(
+                f"{name} is {side}-skewed: mean {_fmt(d['mean'])} vs median {_fmt(q[1])}.",
+                M,
+                1,
+                pid,
+            )
+        )
     months = d.get("monthly") or []
     if len(months) >= 2:
         span = _months_between(months[0][0], months[-1][0])
         missing = span - len(months)
         if missing > 0:
-            out.append(_finding(f"{name} has no rows in {missing} of {span} months between"
-                                f" {months[0][0]} and {months[-1][0]}.", M, 2, pid))
+            out.append(
+                _finding(
+                    f"{name} has no rows in {missing} of {span} months between"
+                    f" {months[0][0]} and {months[-1][0]}.",
+                    M,
+                    2,
+                    pid,
+                )
+            )
         if len(months) >= 4:
             typical = median(c for _, c in months[:-1])
             last_month, last = months[-1]
             if typical and last < 0.5 * typical:
-                out.append(_finding(f"{name}: {last_month} has {last:,} rows, under half the"
-                                    f" typical month ({_fmt(typical)}); it may be incomplete.",
-                                    I, 1, pid))
+                out.append(
+                    _finding(
+                        f"{name}: {last_month} has {last:,} rows, under half the"
+                        f" typical month ({_fmt(typical)}); it may be incomplete.",
+                        INF,
+                        1,
+                        pid,
+                    )
+                )
     return out
 
 
@@ -110,17 +207,36 @@ def _document(d: dict[str, Any], pid: str) -> list[Finding]:
     out = []
     pages = d.get("pages")
     size = f"{pages} pages, " if pages else ""
-    out.append(_finding(f"{d['source']} ({d['format']}) has {size}{d['words']:,} words in"
-                        f" {d['sections']} section(s).", Confidence.EXTRACTED, 0, pid))
+    out.append(
+        _finding(
+            f"{d['source']} ({d['format']}) has {size}{d['words']:,} words in"
+            f" {d['sections']} section(s).",
+            Confidence.EXTRACTED,
+            0,
+            pid,
+        )
+    )
     redacted = sum(d.get("redactions", {}).values())
     if redacted:
         kinds = ", ".join(f"{n} {k}" for k, n in sorted(d["redactions"].items()))
-        out.append(_finding(f"{d['source']} contains personal identifiers ({kinds});"
-                            " they were redacted.", Confidence.MEASURED, 1, pid))
+        out.append(
+            _finding(
+                f"{d['source']} contains personal identifiers ({kinds}); they were redacted.",
+                Confidence.MEASURED,
+                1,
+                pid,
+            )
+        )
     if pages and d["words"] < 20 * pages:
-        out.append(_finding(f"{d['source']} has little extractable text ({d['words']} words over"
-                            f" {pages} pages); it may be scanned. OCR is not supported.",
-                            Confidence.INFERRED, 2, pid))
+        out.append(
+            _finding(
+                f"{d['source']} has little extractable text ({d['words']} words over"
+                f" {pages} pages); it may be scanned. OCR is not supported.",
+                Confidence.INFERRED,
+                2,
+                pid,
+            )
+        )
     return out
 
 
@@ -130,18 +246,31 @@ def analyze_batch(batch: Batch) -> list[Finding]:
         d: dict[str, Any] = p.payload
         kind = d["kind"]
         if kind == "table":
-            findings.append(_finding(
-                f"{d['source']} ({d['format']}) has {d['rows']:,} rows"
-                f" and {d['columns']} columns.", Confidence.MEASURED, 0, p.id))
+            findings.append(
+                _finding(
+                    f"{d['source']} ({d['format']}) has {d['rows']:,} rows"
+                    f" and {d['columns']} columns.",
+                    Confidence.MEASURED,
+                    0,
+                    p.id,
+                )
+            )
         elif kind == "column":
             findings += _column(d, p.id)
         elif kind == "correlations":
+            if d.get("rows", 0) < MIN_ROWS_FOR_CORRELATION:
+                continue  # r on a handful of rows says little
             for a, b, r in d["pairs"]:
                 if abs(r) >= STRONG_R:
                     direction = "rise together" if r > 0 else "move in opposite directions"
-                    findings.append(_finding(
-                        f"{d['source']}.{a} and {d['source']}.{b} {direction} (r = {r:.2f}).",
-                        Confidence.MEASURED, 1, p.id))
+                    findings.append(
+                        _finding(
+                            f"{d['source']}.{a} and {d['source']}.{b} {direction} (r = {r:.2f}).",
+                            Confidence.MEASURED,
+                            1,
+                            p.id,
+                        )
+                    )
         elif kind == "document":
             findings += _document(d, p.id)
     return findings
@@ -174,8 +303,17 @@ def validate_external(
             problems.append(f"finding {i}: severity must be an integer 0-3")
             continue
         # Model output is never MEASURED: only deterministic code measures.
-        level = (Confidence.AMBIGUOUS if item.get("confidence") == "AMBIGUOUS"
-                 else Confidence.INFERRED)
-        accepted.append(Finding(id=finding_id(claim, evidence), claim=claim, confidence=level,
-                                severity=severity, evidence=evidence, analyst=analyst))
+        level = (
+            Confidence.AMBIGUOUS if item.get("confidence") == "AMBIGUOUS" else Confidence.INFERRED
+        )
+        accepted.append(
+            Finding(
+                id=finding_id(claim, evidence),
+                claim=claim,
+                confidence=level,
+                severity=severity,
+                evidence=evidence,
+                analyst=analyst,
+            )
+        )
     return accepted, problems

@@ -140,3 +140,33 @@ def test_mixed_line_endings_are_profiled_and_recounted(tmp_path: Path) -> None:
     assert outcome.ok, outcome.error
     assert problems == []
     assert profile is not None and profile.row_count == 3
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected"),
+    [("512MB", 32 << 20), ("64MB", 8_000_000), ("16MB", 2 << 20), ("1GiB", 32 << 20)],
+)
+def test_csv_buffer_scales_with_the_memory_cap(limit: str, expected: int) -> None:
+    from dataown.sandbox.worker import csv_buffer
+
+    assert csv_buffer(limit) == expected
+
+
+def test_a_large_csv_profiles_under_a_small_memory_cap(tmp_path: Path) -> None:
+    """Regression: a 30 MiB default read buffer could not fit under a 64 MB cap."""
+    root = tmp_path / "in"
+    root.mkdir()
+    big = root / "big.csv"
+    duckdb.connect().execute(
+        "COPY (SELECT i AS id, i % 97 AS v, 'r' || (i % 5) AS cat FROM range(600000) t(i))"
+        f" TO '{big.as_posix()}' (HEADER)"
+    )
+    _, assets = discover(root)
+    job = _job(root, "big.csv", tmp_path / "spill", assets[0].sha256 or "")
+    job["memory_limit"] = "64MB"
+
+    outcome = run_job(job, workdir=tmp_path / "spill")
+    profile, problems = check_profile(outcome.payload or {}, assets[0], big)
+
+    assert outcome.ok, outcome.error
+    assert problems == [] and profile is not None and profile.row_count == 600_000
