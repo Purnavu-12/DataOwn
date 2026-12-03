@@ -176,6 +176,7 @@ def build_server(roots: list[Path]) -> MCPServer:
                 "quarantined": r.quarantined,
                 "cache_hits": r.cache_hits,
                 "prior_report_root": r.prior_root,
+                "model_note": r.model_note,
                 "next": "list_findings, get_report or get_batch",
             }
         )

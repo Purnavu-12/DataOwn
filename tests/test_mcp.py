@@ -202,3 +202,9 @@ def test_real_stdio_server_starts_and_answers(root: Path) -> None:
     result = anyio.run(go)
     assert not result.is_error
     assert result.structured_content["total"] == 0
+
+
+def test_bad_model_name_is_an_error_not_a_run(root: Path) -> None:
+    result = call(root, "analyze", {"path": "data", "analyst": "ollama:x; http://evil"})
+
+    assert result.is_error

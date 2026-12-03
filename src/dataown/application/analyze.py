@@ -96,6 +96,7 @@ class AnalyzeResult:
     quarantined: list[str]
     cache_hits: int
     prior_root: str | None
+    model_note: str | None = None
 
 
 Extraction = list[SourceProfile] | DocumentProfile
@@ -263,10 +264,13 @@ def analyze_sources(
     # 5. analyze and synthesize -------------------------------------------------------------
     rows_by_source = {k: t.row_count for k, t in tables.items()} | {k: 0 for k in documents}
     leaves: list[Level] = []
-    for b in batches:
+    model_note: str | None = None
+    model_calls = 0
+    for i, b in enumerate(batches):
         found = analyze_batch(b)
-        if model is not None:
+        if model is not None and model_note is None:
             extra, record = model.analyze(b)
+            model_calls += 1
             store.append_event(
                 "model.call",
                 batch=b.id,
@@ -277,6 +281,24 @@ def analyze_sources(
                 rejected=record.rejected,
                 error=record.error,
             )
+            if record.error == "ModelUnavailable":
+                # Circuit breaker: a dead endpoint must not cost one timeout per batch.
+                store.append_event(
+                    "model.unavailable",
+                    analyst=model.name,
+                    batch=b.id,
+                    reason=record.reason,
+                    calls_made=model_calls,
+                    batches_skipped=len(batches) - i - 1,
+                )
+                model_note = (
+                    f"Local model {model.name} became unavailable ({record.reason}) after"
+                    f" {i} batch(es); the rest were analyzed deterministically only."
+                    if i
+                    else f"Local model {model.name} was unavailable ({record.reason});"
+                    " the analysis is deterministic-only."
+                )
+                say(model_note)
             seen = {f.id for f in found}
             found += [f for f in extra if f.id not in seen]
         ordered = tuple(sorted(found, key=lambda f: (-f.severity, f.claim)))
@@ -352,6 +374,7 @@ def analyze_sources(
             changes=changes,
             totals=totals,
             sensitive_names=sensitive_names,
+            model_note=model_note,
         ),
     )
     store.append_event("artifacts.written", batches=len(batches), findings=len(findings))
@@ -424,6 +447,7 @@ def analyze_sources(
         sorted(quarantined),
         cache_hits,
         prior["report_root"] if prior else None,
+        model_note,
     )
 
 

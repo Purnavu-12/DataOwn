@@ -90,6 +90,7 @@ def render_analysis_report(
     changes: dict[str, list[str]],
     totals: dict[str, int],
     sensitive_names: dict[str, str],
+    model_note: str | None = None,
 ) -> str:
     lines = [
         "# DataOwn analysis report",
@@ -103,6 +104,7 @@ def render_analysis_report(
         f" documents: {len(documents)}, words: {sum(d.words for d in documents.values()):,}",
         f"- Evidence batches: {batches} (fan-in {fan_in})",
         f"- Findings: {len(findings)}",
+        *([f"- **Model:** {model_note}"] if model_note else []),
         "",
         "Table facts are MEASURED by sandboxed DuckDB and document structure is EXTRACTED in",
         "the sandbox; both are checked before use. INFERRED findings are interpretations.",

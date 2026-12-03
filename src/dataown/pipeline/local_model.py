@@ -12,6 +12,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from dataown.pipeline.packets import Batch
 
 DEFAULT_URL = "http://127.0.0.1:11434"
 PROMPT_VERSION = "batch-prompt-v1"
+MODEL_NAME = re.compile(r"^[A-Za-z0-9._:/-]{1,100}$")
 SYSTEM = (
     "You are a careful data analyst. You receive evidence packets about tables and documents. "
     "Report notable, decision-relevant observations only. Every finding must cite the ids of the "
@@ -75,6 +77,7 @@ class CallRecord:
     accepted: int
     rejected: int
     error: str | None
+    reason: str | None = None
 
 
 class OllamaAnalyst:
@@ -82,8 +85,8 @@ class OllamaAnalyst:
         self.url = (url or os.environ.get("DATAOWN_OLLAMA_URL") or DEFAULT_URL).rstrip("/")
         if not _loopback(self.url):
             raise ValueError(f"local model endpoint must be loopback, got {self.url}")
-        if not model or len(model) > 100:
-            raise ValueError("model name required")
+        if not MODEL_NAME.fullmatch(model):
+            raise ValueError("model name must be 1-100 characters of letters, digits, . _ : / -")
         self.model = model
         self.timeout_s = timeout_s
         self.name = f"ollama:{model}"
@@ -100,7 +103,9 @@ class OllamaAnalyst:
                 data: dict[str, Any] = json.loads(resp.read(4 * 1024 * 1024).decode("utf-8"))
                 return data
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
-            raise ModelUnavailable(type(exc).__name__) from exc
+            # URLError wraps the real cause (refused, timed out) in .reason.
+            inner = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            raise ModelUnavailable(type(inner).__name__) from exc
 
     def analyze(self, batch: Batch) -> tuple[list[Finding], CallRecord]:
         packets = [{"id": p.id, **p.payload} for p in batch.packets]
@@ -119,7 +124,8 @@ class OllamaAnalyst:
             parsed = json.loads(text)
             raw = parsed.get("findings", []) if isinstance(parsed, dict) else []
         except (ModelUnavailable, json.JSONDecodeError, AttributeError) as exc:
-            return [], CallRecord(batch.id, prompt_hash, None, 0, 0, type(exc).__name__)
+            reason = str(exc) if isinstance(exc, ModelUnavailable) else None
+            return [], CallRecord(batch.id, prompt_hash, None, 0, 0, type(exc).__name__, reason)
         accepted, problems = validate_external(
             batch, raw if isinstance(raw, list) else [], self.name
         )
