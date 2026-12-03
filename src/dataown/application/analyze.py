@@ -60,6 +60,7 @@ FILES_PER_PROCESS = 8
 EXTRACTABLE = (*TABLE_FORMATS, "xls", *DOCUMENT_FORMATS)
 FRIENDLY_ERRORS = {
     "worker error: UnsupportedFormat": "legacy .xls is not supported; save it as .xlsx",
+    "worker error: UnsupportedEncoding": "text encoding not supported (UTF-16 needs a BOM)",
     "worker error: PermissionError": "file is encrypted or not readable",
     "worker error: InvalidInputException": "file is corrupt or not in the format its name says",
     "worker error: IOException": "file is corrupt or not in the format its name says",
