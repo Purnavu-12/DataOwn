@@ -147,12 +147,13 @@ def analyze(
         "quarantined": r.quarantined,
         "cache_hits": r.cache_hits,
         "prior_report_root": r.prior_root,
+        "model_note": r.model_note,
     }
     _emit(
         payload,
         as_json,
         f"{r.status}: {len(r.findings)} finding(s)\nrun:  {r.run_dir}\nroot: {r.report_root}\n"
-        f"open: {r.run_dir / 'report.html'}",
+        f"open: {r.run_dir / 'report.html'}" + (f"\nmodel: {r.model_note}" if r.model_note else ""),
     )
     if r.status != "complete":
         raise typer.Exit(code=1)
