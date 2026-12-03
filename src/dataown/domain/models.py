@@ -88,6 +88,7 @@ class LineageGraph(_Frozen):
 
 class RunStatus(StrEnum):
     COMPLETE = "complete"
+    PARTIAL = "partial"  # committed, but at least one file was quarantined
     FAILED = "failed"
 
 
@@ -187,7 +188,8 @@ class Finding(_Frozen):
 
 
 class RunManifest(_Frozen):
-    """Written last. A run without a ``complete`` manifest is not a committed generation."""
+    """Written last. A run whose status is not ``complete`` or ``partial`` is not a committed
+    generation."""
 
     schema_version: str = SCHEMA_VERSION
     producer: str

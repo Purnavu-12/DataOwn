@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +97,8 @@ class AnalyzeResult:
     cache_hits: int
     prior_root: str | None
     model_note: str | None = None
+    analyzed: int = 0  # files that were extracted and verified
+    quarantine_reasons: dict[str, str] = field(default_factory=dict)
 
 
 Extraction = list[SourceProfile] | DocumentProfile
@@ -380,7 +382,10 @@ def analyze_sources(
     store.append_event("artifacts.written", batches=len(batches), findings=len(findings))
 
     changed = rehash_unchanged(source_root, assets)
-    status = RunStatus.FAILED if changed else RunStatus.COMPLETE
+    if changed:
+        status = RunStatus.FAILED
+    else:  # invariant 7: lost coverage is never reported as a clean run
+        status = RunStatus.PARTIAL if quarantined else RunStatus.COMPLETE
     store.append_event("sources.verified", unchanged=not changed, changed=changed)
     store.append_event("run.committed", status=status.value, report_root=report_root)
     # report.html is rendered from the final event log so its timeline is complete.
@@ -448,6 +453,8 @@ def analyze_sources(
         cache_hits,
         prior["report_root"] if prior else None,
         model_note,
+        len(extracted),
+        dict(sorted(quarantined.items())),
     )
 
 
