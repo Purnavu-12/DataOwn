@@ -153,7 +153,7 @@ def analyze(
     }
     human = (
         f"{r.status}: {len(r.findings)} finding(s)\nrun:  {r.run_dir}\nroot: {r.report_root}\n"
-        f"open: {r.run_dir / 'report.html'}" + (f"\nmodel: {r.model_note}" if r.model_note else ""),
+        f"open: {r.run_dir / 'report.html'}" + (f"\nmodel: {r.model_note}" if r.model_note else "")
     )
     if r.quarantined:
         human += f"\nquarantined: {len(r.quarantined)} of {len(r.assets)} file(s)"
