@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-POLICY_VERSION = "privacy-v2"
+POLICY_VERSION = "privacy-v3"
 
 _NAME_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("email column", re.compile(r"e[-_ ]?mail", re.I)),
@@ -23,7 +23,13 @@ _NAME_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("credential column", re.compile(r"pass(word|wd)?\b|secret|token|api.?key", re.I)),
     (
         "person name column",
-        re.compile(r"(first|last|full|given|family|sur)[-_ ]?name|^name$|customer$|patient", re.I),
+        re.compile(
+            r"(first|last|full|given|family|sur)[-_ ]?name|^name$|customer$|patient"
+            r"|^(user|login|username|contact|owner|author|manager|client|employee)$"
+            r"|(^|[^a-z])(user|login|employee|contact|owner|author|manager|client|display)"
+            r"[-_ ]?(name|id)$",
+            re.I,
+        ),
     ),
     ("address column", re.compile(r"address|street|zip|postal|postcode", re.I)),
     ("birth date column", re.compile(r"\bdob\b|birth", re.I)),
@@ -79,9 +85,26 @@ def value_reason(value: str) -> str | None:
     digits = _DIGITS.sub("", v)
     if 13 <= len(digits) <= 19 and _luhn(digits) and len(digits) >= len(v) * 0.7:
         return "payment card values"
-    if _PHONE.match(v) and 8 <= len(digits) <= 15:
+    if _PHONE.match(v) and 10 <= len(digits) <= 15:
         return "phone number values"
     return None
+
+
+# SQL prefilter for the in-sandbox scan: an "@", an SSN shape, or a run of 8+ digits and separators.
+EMBEDDED_PREFILTER = r"@|\d{3}-\d{2}-\d{4}|\d[\d ().-]{7,}\d"
+EMBEDDED_REASON = "embedded identifiers in values"
+
+
+def embedded_reason(value: str) -> str | None:
+    """Reason when free text ``value`` holds an email, SSN, Luhn card or phone number.
+
+    Pure digit strings (numeric IDs stored as text) and dates are not free text.
+    """
+    v = value.strip()
+    if v.isdigit() or _DATE_LIKE.match(v):
+        return None
+    kinds = redact_text(v)[1]
+    return f"{EMBEDDED_REASON} ({', '.join(sorted(kinds))})" if kinds else None
 
 
 def name_reason(column: str) -> str | None:
@@ -89,6 +112,28 @@ def name_reason(column: str) -> str | None:
         if pattern.search(column):
             return reason
     return None
+
+
+# Typed numbers and dates are judged by name only: a 13+ digit integer ID passes Luhn by chance.
+_VALUE_EXEMPT_TYPES = (
+    "DATE",
+    "TIME",
+    "INTERVAL",
+    "TINYINT",
+    "SMALLINT",
+    "INTEGER",
+    "BIGINT",
+    "HUGEINT",
+    "UTINYINT",
+    "USMALLINT",
+    "UINTEGER",
+    "UBIGINT",
+    "UHUGEINT",
+    "DOUBLE",
+    "FLOAT",
+    "REAL",
+    "DECIMAL",
+)
 
 
 def classify_column(name: str, samples: list[str], col_type: str = "") -> str | None:
@@ -99,7 +144,7 @@ def classify_column(name: str, samples: list[str], col_type: str = "") -> str | 
     reason = name_reason(name)
     if reason:
         return reason
-    if col_type.upper().startswith(("DATE", "TIME", "TIMESTAMP", "INTERVAL")):
+    if col_type.upper().startswith(_VALUE_EXEMPT_TYPES):
         return None
     for s in samples:
         reason = value_reason(s)

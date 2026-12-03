@@ -247,7 +247,7 @@ def _load(
 
 
 def _column(con: Any, name: str, col_type: str, rows: int, top_k: int) -> dict[str, Any]:
-    from dataown.privacy.classify import classify_column
+    from dataown.privacy.classify import EMBEDDED_PREFILTER, classify_column, embedded_reason
 
     q = _quote(name)
     upper = col_type.upper()
@@ -263,6 +263,15 @@ def _column(con: Any, name: str, col_type: str, rows: int, top_k: int) -> dict[s
         [top_k],
     ).fetchall()
     reason = classify_column(name, [str(v) for v, _ in top] + [str(lo), str(hi)], col_type)
+    if reason is None and upper.startswith("VARCHAR"):
+        # Every row, not just samples: one rare free-text value is enough. Candidates are
+        # judged inside this process and only the reason leaves it.
+        # shortcut: distinct candidates stream in 1000-row chunks and stop at the first hit.
+        cur = con.execute(
+            f"SELECT DISTINCT {q} FROM src WHERE regexp_matches({q}, ?)", [EMBEDDED_PREFILTER]
+        )
+        while reason is None and (chunk := cur.fetchmany(1000)):
+            reason = next((r for (v,) in chunk if (r := embedded_reason(str(v)))), None)
     non_null = rows - int(nulls)
     out: dict[str, Any] = {
         "name": name,
