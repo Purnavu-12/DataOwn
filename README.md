@@ -1,10 +1,25 @@
 # DataOwn
 
-DataOwn is a local-first, AI-native data analysis system. It reads mixed structured files and documents without modifying them, computes deterministic facts, optionally adds privacy-controlled LLM interpretation, and writes a timestamped report with charts, an execution timeline, and a verifiable lineage graph.
+DataOwn is a local-first data analysis tool built for coding agents. It reads your
+files without modifying them, profiles them in a sandbox, turns the facts into
+cited findings in batches of 5 or 10, and writes one verifiable report with a
+lineage graph. Irreversible actions, such as exporting findings or writing them to
+a database, always stop for a human.
 
 ## Status
 
-Pre-alpha. The trust boundary works today: DataOwn inventories files read-only, commits a verifiable run, and detects later changes to the report or its sources. Profiling, charts, model interpretation, MCP and the Studio are next. See the roadmap in [`design-notes/0003-project-review.md`](design-notes/0003-project-review.md).
+Pre-alpha, Apache-2.0. Works today:
+
+- `analyze`: sandboxed DuckDB profiling of CSV, TSV, JSON, NDJSON and Parquet,
+  privacy screening, batching, findings and hierarchical synthesis
+- `inspect` and `verify`: inventory, integrity root, tamper and drift detection
+- memory across runs: profile cache, change report, remembered decisions
+- MCP server (stdio) with 12 bounded, root-confined tools
+- an Agent Skill for Claude Code, Cursor and other Skill-aware agents
+- human-approved downstream actions: `export_csv`, `sqlite_apply`
+
+Next: portable `report.html` with charts, the Studio timeline, and document
+extraction. See [`design-notes/0003-project-review.md`](design-notes/0003-project-review.md).
 
 ## Quickstart
 
@@ -14,59 +29,64 @@ Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 git clone https://github.com/Purnavu-12/DataOwn.git
 cd DataOwn
 uv sync
-uv run dataown inspect path/to/data --output-root . --json
+uv run dataown analyze path/to/data --output-root . --json
 uv run dataown verify Report-DataOwn/<run-id>
 ```
 
-`inspect` creates `Report-DataOwn/<UTC timestamp>-<id>/` containing:
+Each run creates `Report-DataOwn/<UTC timestamp>-<id>/`:
 
 | File | Contents |
 |---|---|
-| `REPORT.md` | Readable summary for people and agents |
-| `graph.json` | Lineage graph: nodes, directed edges, root |
-| `events.jsonl` | Ordered, append-only action history |
-| `run-manifest.json` | Sources, content hashes, status and report root, written last |
+| `REPORT.md` | Findings, sources, quarantined files, changes since the previous run |
+| `findings.json` | Findings with confidence, severity and evidence ids |
+| `graph.json` | Lineage: sources, facts, packets, batches, synthesis, root |
+| `batches/` | Sanitized evidence batches (what a model may see) |
+| `events.jsonl` | Ordered action history |
+| `run-manifest.json` | Sources, hashes, status and report root, written last |
+| `annex/` | Hash-chained log of later events: sub-agent analyses, proposals, approvals |
 
-`verify` recomputes the report root and re-hashes every source. It exits with code 1 if the report was edited or a source changed.
+`Report-DataOwn/memory/` keeps what DataOwn remembers between runs.
 
 ## Use from a coding agent
 
-Copy or link [`skills/dataown/`](skills/dataown/) into your agent's skills folder (for example `.claude/skills/dataown/`). The Skill tells the agent to call the CLI with `--json` and to read the report instead of raw files. A read-only MCP server is planned next.
+1. Copy or link [`skills/dataown/`](skills/dataown/) into your agent's skills folder,
+   for example `.claude/skills/dataown/`.
+2. Register the MCP server, confined to your data workspace:
 
-## Product surfaces
+   ```shell
+   claude mcp add dataown -- uv run --directory <DataOwn checkout> dataown mcp --root <workspace>
+   ```
 
-One shared engine will support:
+The agent then analyzes, reads bounded results, traces findings to sources and
+hands evidence batches to its own sub-agents. It can propose an action but never
+approve one.
 
-- `dataown` CLI automation (available)
-- an Agent Skill for compatible coding agents (available)
-- MCP over stdio and secured loopback Streamable HTTP
-- a local Studio-style web dashboard
-- a portable offline `report.html`
-- an optional desktop shell after the web surface stabilizes
+## Irreversible actions need you
 
-## Safety boundary
+Actions are off by default. To allow them, create `~/.dataown/policy.toml`:
 
-The initial release is report-only:
+```toml
+[actions]
+enabled = true
+allowed_targets = ["D:/exports", "D:/ops/escalations.db"]
+```
 
-- source files are opened read-only and re-hashed after every run;
-- every run writes only inside its own `Report-DataOwn/<timestamp>-<run-id>/` folder;
-- raw sensitive rows are denied to remote model prompts by default;
-- measured facts come from deterministic computation, not model arithmetic;
-- downstream production writes are outside the initial release.
+Then approve each proposal yourself, in your own terminal:
+
+```shell
+uv run dataown approve Report-DataOwn/<run-id> act:<id>
+```
+
+or in your MCP client's approval form. Details: [`docs/AGENT-SYSTEM.md`](docs/AGENT-SYSTEM.md).
 
 ## Repository knowledge
 
-Start with these files before changing the project:
-
 1. [`AGENT.md`](AGENT.md): team conventions, architecture, commands
-2. [`memory/CURRENT.md`](memory/CURRENT.md): latest state and next action
-3. [`design-notes/`](design-notes/): decisions and reasoning before large changes
-4. [`prior-art/`](prior-art/): reviewed external references (Remotion, Graphify)
-5. [`math/`](math/): algorithms, invariants and derivations
-6. [`IDENTITY.md`](IDENTITY.md) and [`USER.md`](USER.md): tracked persona and preference templates
-
-Personal overrides belong in ignored `AGENT.local.md`, created from `AGENT.local.example.md`.
+2. [`docs/AGENT-SYSTEM.md`](docs/AGENT-SYSTEM.md): approval, sub-agents, memory, context, MCP, sandbox
+3. [`memory/CURRENT.md`](memory/CURRENT.md): latest state and next action
+4. [`design-notes/`](design-notes/), [`prior-art/`](prior-art/), [`math/`](math/)
+5. [`IDENTITY.md`](IDENTITY.md), [`USER.md`](USER.md): tracked persona and preference templates
 
 ## License
 
-Not yet selected. See [`LICENSE-DECISION.md`](LICENSE-DECISION.md). Do not redistribute until a license is added.
+Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).

@@ -14,6 +14,7 @@ from dataown.application.inspect import rehash_unchanged
 from dataown.domain.canonical import MANIFEST_NAME
 from dataown.domain.models import LineageGraph, RunManifest, RunStatus
 from dataown.lineage.graph import compute_root, validate_graph
+from dataown.storage.run_store import Annex
 
 
 @dataclass
@@ -58,6 +59,7 @@ def verify_run(run_dir: Path) -> VerifyReport:
             f" recomputed {recomputed[:12]}..."
         )
 
+    report.problems.extend(Annex(run_dir).chain_problems())
     changed = rehash_unchanged(Path(manifest.source_root), list(manifest.sources))
     report.problems.extend(f"source changed or missing: {p}" for p in changed)
     return report

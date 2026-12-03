@@ -36,13 +36,20 @@ class Confidence(StrEnum):
 
 class NodeType(StrEnum):
     SOURCE_ASSET = "SourceAsset"
+    PROFILE = "DeterministicFact"
+    EVIDENCE_PACKET = "EvidencePacket"
+    BATCH_ANALYSIS = "BatchAnalysis"
+    SYNTHESIS = "Synthesis"
     ERROR = "Error"
+    PRIOR_REPORT_ROOT = "PriorReportRoot"
     REPORT_ROOT = "ReportRoot"
 
 
 class EdgeType(StrEnum):
     DERIVED_FROM = "DERIVED_FROM"
+    SUMMARIZES = "SUMMARIZES"
     FAILED_DURING = "FAILED_DURING"
+    REFERENCES_PRIOR_ROOT = "REFERENCES_PRIOR_ROOT"
 
 
 class SourceAsset(_Frozen):
@@ -82,6 +89,43 @@ class LineageGraph(_Frozen):
 class RunStatus(StrEnum):
     COMPLETE = "complete"
     FAILED = "failed"
+
+
+class ColumnProfile(_Frozen):
+    """Aggregates only. ``top_values`` and string ``min``/``max`` are withheld when sensitive."""
+
+    name: str
+    type: str
+    null_count: int = Field(ge=0)
+    distinct_approx: int = Field(ge=0)
+    min: str | None = None
+    max: str | None = None
+    mean: float | None = None
+    top_values: tuple[tuple[str, int], ...] = ()
+    sensitive: bool = False
+    sensitive_reason: str | None = None
+
+
+class SourceProfile(_Frozen):
+    """MEASURED facts for one structured source, produced inside the sandbox."""
+
+    path: str
+    sha256: str
+    format: str
+    row_count: int = Field(ge=0)
+    columns: tuple[ColumnProfile, ...]
+    profiler: str
+
+
+class Finding(_Frozen):
+    """One claim. ``evidence`` lists the graph node ids it rests on."""
+
+    id: str
+    claim: str
+    confidence: Confidence
+    severity: int = Field(ge=0, le=3)
+    evidence: tuple[str, ...] = Field(min_length=1)
+    analyst: str
 
 
 class RunManifest(_Frozen):

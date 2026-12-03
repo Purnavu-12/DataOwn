@@ -1,45 +1,45 @@
 # Current Project State
 
 - **Updated:** 2026-12-03
-- **Phase:** Slice 1 (trust boundary) complete; slice 2 (deterministic profiling) next
+- **Phase:** Slices 1-7 of the 0003 roadmap done (trust boundary, profiling, MCP, privacy
+  screening, packets, interpretation hand-off, synthesis) plus tool approval. Next: report.html.
 - **Workspace:** `d:\DataOwn`
-
-## Product direction
-
-DataOwn is a local-first mixed-data analysis tool with deterministic facts, privacy-controlled model interpretation, hierarchical synthesis, charts, an execution timeline, and a Git-like lineage graph. It is used through the CLI, an Agent Skill, MCP, a local Studio, a portable HTML report and, later, a desktop shell.
 
 ## What works
 
-- `dataown inspect <path> [--output-root DIR] [--json]` inventories files read-only and commits `Report-DataOwn/<ts>-<id>/` with `graph.json`, `REPORT.md`, `events.jsonl` and `run-manifest.json` (written last).
-- `dataown verify <run> [--json]` recomputes the report root and re-hashes sources; exit 1 on any mismatch.
-- Exported JSON Schemas in `schemas/` with a drift test.
-- Canonical Agent Skill in `skills/dataown/SKILL.md`, validated by tests.
-- 50 tests, ruff, mypy strict. CI on Windows, Linux and macOS, plus clean wheel and sdist installs.
+- `dataown analyze|inspect|verify|propose|approve|mcp`, all with `--json` except `approve` (human only).
+- Six agent capabilities, each with code and tests: `docs/AGENT-SYSTEM.md`.
+- License Apache-2.0 (`LICENSE`, `NOTICE`); PyPI upload still blocked by the Private classifier.
 
-## Validation evidence (2026-12-03, Windows, Python 3.12)
+## Validation evidence (2026-12-03, Windows, Python 3.11 venv)
 
-- `uv run pytest`: 50 passed, 1 skipped (symlink creation needs privileges locally; runs in CI).
-- Disabling the containment guard fails 7 tests (mutation check).
-- Built wheel and sdist both install into fresh venvs and run `inspect` and `verify`.
-- CI has not run on GitHub yet: the workflow is committed but untested there.
+- `uv run pytest`: 113 passed, 1 skipped (symlink test needs privileges locally).
+- ruff and mypy strict clean on 41 source files.
+- Real stdio MCP subprocess answers `list_runs`.
+- Demo: `analyze` on a folder with a mixed-newline CSV, a Markdown file and a corrupt Parquet
+  file completed, quarantined only the Parquet, withheld the email column, and on the second
+  run reused the profile from memory and cited the first run's root.
 
-## Key decisions
+## Bugs found and fixed this phase
 
-- See `design-notes/0002-run-generation.md` (layout, write ownership, manifest-last commit).
-- See `math/report-root.md` (reproducible, tamper-evident root).
-- See `design-notes/0003-project-review.md` (findings, open decisions, revised roadmap). MCP moved up to slice 3.
+- DuckDB's strict sniffer rejected a CSV with LF rows and a final CRLF row. The worker now
+  retries tolerantly and the parent's independent row count must still agree (regression test).
+- Parallel profilers resolving sibling sandbox folders on Windows raced; folders are now
+  created serially before the pool starts.
+- MCP SDK hides messages of non-`ToolError` exceptions; anticipated errors now subclass the
+  SDK's `ToolError` so agents see the reason.
 
 ## Open decisions (owner)
 
-- Root license (recommendation: Apache-2.0)
-- PDF/DOCX parser libraries (recommendation: pypdf, python-docx)
-- First model provider (recommendation: fake provider plus Ollama)
+- Publish to PyPI? Remove `Private :: Do Not Upload` from `pyproject.toml` when ready.
+- Copyright holder name in `NOTICE`.
 
 ## Next action
 
-Slice 2, deterministic profiling:
+Slice 8: charts and portable `report.html`.
 
-1. Add `duckdb` as a dependency and `src/dataown/analytics/`.
-2. Write the first test: profiling a CSV fixture yields MEASURED column-profile nodes whose row and null counts match a hand-computed reference.
-3. Put the DuckDB spill directory inside the run directory and set a memory limit.
-4. Link profile nodes to their `SourceAsset` with `DERIVED_FROM` edges so the root covers them.
+1. Pick chart types deterministically from profiles (bar for low-cardinality top values,
+   histogram needs binned counts from the sandbox, so add a binning query first).
+2. Inline a pinned ECharts build and the sanitized report JSON; no network at view time.
+3. Omit `source_root` and anything from sensitive columns.
+4. Test: open under `file://` with networking disabled (Playwright), injection fixtures inert.

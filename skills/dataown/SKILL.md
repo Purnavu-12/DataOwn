@@ -1,56 +1,59 @@
 ---
 name: dataown
-description: Inventory and analyze local data files (CSV, JSON, Parquet, Excel, PDF, DOCX, Markdown, text) with DataOwn without modifying them, then read the verifiable report it writes under Report-DataOwn/. Use when the user asks to analyze, profile, summarize or audit a folder of data or documents, or to check whether an earlier DataOwn report is still valid.
-license: See LICENSE-DECISION.md (license not yet selected)
-compatibility: Requires Python 3.11+ and the dataown CLI (uv run dataown, or an installed dataown entry point). Works offline; no model provider is needed.
+description: Analyze local data files (CSV, TSV, JSON, NDJSON, Parquet; Excel, PDF, DOCX, Markdown and text are inventoried) with DataOwn without modifying them, read its verifiable report under Report-DataOwn/, fan evidence batches out to sub-agents, and propose (never execute) irreversible exports or database writes for human approval. Use when the user asks to analyze, profile, summarize or audit data files, or to check an earlier DataOwn report.
+license: Apache-2.0
+compatibility: Requires Python 3.11+ and the dataown CLI (uv run dataown, or an installed dataown entry point). Prefers the dataown MCP server; works offline with no model provider.
 metadata:
   dataown-version: "0.1.0.dev0"
 ---
 
 # DataOwn
 
-DataOwn reads source files read-only and writes every output into a new,
-timestamped folder: `Report-DataOwn/<UTC timestamp>-<id>/`. Treat that folder as
-the answer. Do not read large raw data files yourself when a DataOwn report
-can answer the question.
+DataOwn reads source files read-only and writes every output into a new folder,
+`Report-DataOwn/<UTC timestamp>-<id>/`. Treat that folder as the answer. Do not
+open large raw data files yourself when a DataOwn report can answer.
 
 ## Rules
 
-- Never edit, move, rename or delete the user's source files, and never write
-  into an existing `Report-DataOwn/` run. Each run is immutable.
-- Always pass `--json` and parse stdout. Exit codes: `0` ok, `1` run or
-  verification failure, `2` usage error.
-- Quote every path argument.
-- Report what DataOwn measured. Do not invent numbers that are not in the report.
+- Never edit, move or delete the user's source files or anything in `Report-DataOwn/`.
+- Never run `dataown approve` and never answer an approval prompt for the user.
+  Irreversible actions belong to the human. Propose them and stop.
+- Report only what DataOwn measured or what you can cite to evidence ids.
+- Prefer MCP tools. If the `dataown` MCP server is missing or fails, use the CLI with
+  `--json` (same behavior; see [references/fallbacks.md](references/fallbacks.md)).
 
 ## Workflow
 
-1. Inventory the sources:
+1. **Analyze.** MCP `analyze(path, fan_in=5)`, or:
 
    ```shell
-   dataown inspect "<file-or-folder>" --output-root "<folder for Report-DataOwn>" --json
+   dataown analyze "<folder>" --output-root "<workspace>" --json
    ```
 
-   The JSON carries `status`, `run_dir`, `report_root`, `files` and `errors`.
+   Read `status`, `findings`, `quarantined` and `prior_report_root`. A quarantined
+   file failed safely; say so, do not retry it blindly.
 
-2. Read the results from `run_dir`, smallest first:
-   - `REPORT.md` — human and agent summary
-   - `run-manifest.json` — sources, hashes, status, report root
-   - `graph.json` — lineage graph (nodes, directed edges, `root_id`)
-   - `events.jsonl` — ordered action history
+2. **Read bounded results.** `list_findings` (paged), `get_report` (chunked),
+   `explain(node_id)` to trace a finding to its source files. Never request more
+   than you need; every result is capped.
 
-3. Before relying on an older run, verify it:
+3. **Optional: fan out to sub-agents.** For deeper interpretation, give each
+   sub-agent ONE batch: `list_batches`, then `get_batch(batch_id)` and
+   `submit_batch_analysis` with findings that cite packet ids. Details:
+   [references/sub-agents.md](references/sub-agents.md).
 
-   ```shell
-   dataown verify "<run_dir>" --json
-   ```
+4. **Check before reuse.** Before relying on an older run, `verify(run_id)` or
+   `dataown verify "<run_dir>" --json`. `ok: false` means stale or altered.
 
-   `ok: false` means the report was altered or a source changed since the run.
-   Say so and offer a fresh `inspect` rather than using stale results.
+5. **Irreversible actions.** Only when the user asks for an export or a database
+   write: `propose_action` (or `dataown propose`). Then tell the user the proposal
+   id and that they approve it themselves, either when their client shows the
+   `execute_action` approval form or with `dataown approve` in their own terminal.
+   See [references/approval.md](references/approval.md).
 
-## Current capability
+## References
 
-This release inventories and verifies: file discovery, classification, content
-hashes, a lineage graph and an integrity root. Deterministic profiling, charts,
-model interpretation and the Studio are planned and not available yet. If the
-user asks for them, say what is available now.
+- [references/mcp-tools.md](references/mcp-tools.md): every tool, its annotations and failure behavior
+- [references/sub-agents.md](references/sub-agents.md): batch hand-off contract
+- [references/approval.md](references/approval.md): irreversible actions and pause points
+- [references/fallbacks.md](references/fallbacks.md): what to do when a tool fails

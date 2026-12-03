@@ -17,7 +17,7 @@ Build a local-first analysis engine that converts mixed files into deterministic
 7. **Partial failure is explicit.** Quarantine failures, continue independent branches, and report lost coverage.
 8. **Commit artifacts as one generation.** Persist canonical artifacts before marking the manifest successful.
 9. **No hidden network behavior.** Provider calls and remote access require explicit configuration and auditable metadata.
-10. **No downstream writes in v1.** DataOwn may propose actions but cannot execute production mutations.
+10. **Irreversible actions need a human.** Only `actions/` adapters may write outside `Report-DataOwn/`, and only through `actions.service.execute` after policy, freshness and human confirmation (docs/AGENT-SYSTEM.md, section 01). Never add another path.
 
 ## Architecture
 
@@ -25,24 +25,26 @@ Python-first, with clear runtime boundaries rather than Remotion's package count
 
 ```text
 src/dataown/
-  domain/          # versioned models, graph schema, invariants
-  application/     # use cases shared by CLI, API, and MCP
-  ingest/          # file discovery and format adapters
-  analytics/       # DuckDB/Polars deterministic facts (planned)
-  privacy/         # classification, redaction, prompt policy (planned)
-  pipeline/        # packet planning, execution, synthesis, recovery (planned)
-  lineage/         # directed multigraph and root hashing
-  reporting/       # findings, charts, Markdown, portable HTML
-  storage/         # guarded run store and generation commits
-  providers/       # optional model adapters (planned)
+  domain/          # versioned models, canonical JSON, schema export
+  application/     # use cases: inspect, analyze, verify, lineage queries, sub-agent hand-off
+  ingest/          # read-only discovery and hashing
+  privacy/         # sensitivity rules and source aliases
+  sandbox/         # isolated profiler subprocess and locked DuckDB
+  analytics/       # checks applied to sandbox results before use
+  pipeline/        # evidence packets, batching, analysts, synthesis
+  lineage/         # directed graph, invariants, report root
+  reporting/       # Markdown now; portable HTML (planned)
+  storage/         # guarded writes: runs, annex, memory
+  actions/         # irreversible downstream adapters behind approval
   interfaces/
     cli/
-    api/          # (planned)
-    mcp/          # (planned)
-web/               # React/Vite Studio UI (planned)
-skills/dataown/     # canonical user-facing Agent Skill
-templates/          # (planned) small, centrally registered templates
-tests/              # unit, pipeline, schema, CLI, MCP, UI, packaging
+    mcp/
+    api/           # (planned) local Studio server
+web/               # (planned) React/Vite Studio UI
+skills/dataown/    # canonical user-facing Agent Skill + references/
+docs/              # operator docs (AGENT-SYSTEM.md)
+schemas/           # exported JSON Schemas (drift-tested)
+tests/
 ```
 
 Do not create a package merely to imitate a monorepo. Split code only for a real runtime, dependency, security, public API, or release boundary.
@@ -68,6 +70,8 @@ uv run mypy                               # strict typing for src/dataown
 uv run python scripts/export_schemas.py   # after any change to domain/models.py
 uv run dataown inspect <path> --output-root <dir> --json
 uv run dataown verify <run-dir> --json
+uv run dataown analyze <path> --output-root <dir> --json
+uv run dataown mcp --root <dir>             # stdio MCP server
 ```
 
 CI (`.github/workflows/ci.yml`) runs the same checks on Windows, Linux and

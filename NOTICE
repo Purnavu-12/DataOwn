@@ -1,0 +1,10 @@
+DataOwn
+Copyright 2026 Purnavu-12 and DataOwn contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It depends on, but does not include, these separately licensed packages:
+- DuckDB (MIT)
+- Model Context Protocol Python SDK (MIT)
+- pydantic (MIT)
+- Typer (MIT)

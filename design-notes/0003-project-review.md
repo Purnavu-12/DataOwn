@@ -73,12 +73,12 @@ Each slice is one vertical increment with its own acceptance test.
 | # | Slice | Done when |
 |---|---|---|
 | 1 | Trust boundary: inspect, verify | **Done.** Containment, unchanged sources and a reproducible root are tested. |
-| 2 | Deterministic profiling (DuckDB) | `dataown profile` adds MEASURED column-profile nodes for CSV, JSON and Parquet within a memory cap, and its counts match a reference computation. |
-| 3 | Read-only MCP stdio server | A real MCP client lists runs, runs inspect and verify, and reads reports. Paths outside configured roots are refused. |
-| 4 | Privacy firewall | Seeded PII in values, headers and file names never appears in a prompt envelope or log. |
-| 5 | Evidence packets and fan-in tree | The planner meets every invariant in `math/hierarchical-batching.md`, with property tests. |
-| 6 | Provider-neutral interpretation | The fake provider's claims carry evidence ids, and uncited claims are rejected. |
-| 7 | Synthesis and verification | Wrong model arithmetic is replaced by recomputed totals, and coverage is reported. |
+| 2 | Deterministic profiling (DuckDB) **Done** | `dataown profile` adds MEASURED column-profile nodes for CSV, JSON and Parquet within a memory cap, and its counts match a reference computation. |
+| 3 | MCP stdio server **Done** | A real MCP client lists runs, runs inspect and verify, and reads reports. Paths outside configured roots are refused. |
+| 4 | Privacy firewall **Done for values, headers and file names in batches** | Seeded PII in values, headers and file names never appears in a prompt envelope or log. |
+| 5 | Evidence packets and fan-in tree **Done** | The planner meets every invariant in `math/hierarchical-batching.md`, with property tests. |
+| 6 | Interpretation via external sub-agents **Done** | The fake provider's claims carry evidence ids, and uncited claims are rejected. |
+| 7 | Synthesis and verification **Done** | Wrong model arithmetic is replaced by recomputed totals, and coverage is reported. |
 | 8 | Charts and portable `report.html` | The report opens offline under `file://` with networking disabled, and injection fixtures stay inert. |
 | 9 | Studio | Selecting a finding highlights its ancestors, and the timeline replays `events.jsonl`. |
 | 10 | Document extraction | PDF, DOCX and Markdown units carry stable page, heading or paragraph locators. |
@@ -86,3 +86,10 @@ Each slice is one vertical increment with its own acceptance test.
 
 Document extraction (10) can run in parallel with 4 to 7 because it only adds
 source units.
+
+## Update 2026-12-03
+
+Slices 2-7 and human-approved actions landed; see `design-notes/0004-agent-capabilities.md`
+and `docs/AGENT-SYSTEM.md`. The license decision is Apache-2.0. Slice 6 uses the coding
+agent's own sub-agents over MCP instead of a built-in provider, so no API key or hidden network
+call exists.

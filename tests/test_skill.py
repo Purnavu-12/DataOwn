@@ -50,3 +50,28 @@ def test_skill_only_documents_commands_that_exist() -> None:
     documented = set(re.findall(r"^\s*dataown (\w+)", text, re.M))
     assert documented
     assert documented <= registered
+
+
+def test_every_reference_link_resolves() -> None:
+    skill = SKILLS / "dataown"
+    text = (skill / "SKILL.md").read_text(encoding="utf-8")
+    links = re.findall(r"\]\((references/[^)]+)\)", text)
+    assert links
+    for link in links:
+        assert (skill / link).is_file(), link
+
+
+def test_mcp_reference_documents_exactly_the_served_tools(tmp_path: Path) -> None:
+    import anyio
+    from mcp import Client
+
+    from dataown.interfaces.mcp.server import build_server
+
+    async def names() -> set[str]:
+        async with Client(build_server([tmp_path]), mode="legacy") as c:
+            return {t.name for t in (await c.list_tools()).tools}
+
+    served = anyio.run(names)
+    doc = (SKILLS / "dataown" / "references" / "mcp-tools.md").read_text(encoding="utf-8")
+    documented = set(re.findall(r"^\| `(\w+)\(", doc, re.M))
+    assert documented == served

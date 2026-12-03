@@ -15,7 +15,9 @@
     "EdgeType": {
       "enum": [
         "DERIVED_FROM",
-        "FAILED_DURING"
+        "SUMMARIZES",
+        "FAILED_DURING",
+        "REFERENCES_PRIOR_ROOT"
       ],
       "title": "EdgeType",
       "type": "string"
@@ -79,7 +81,12 @@
     "NodeType": {
       "enum": [
         "SourceAsset",
+        "DeterministicFact",
+        "EvidencePacket",
+        "BatchAnalysis",
+        "Synthesis",
         "Error",
+        "PriorReportRoot",
         "ReportRoot"
       ],
       "title": "NodeType",

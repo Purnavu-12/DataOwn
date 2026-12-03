@@ -1,14 +1,26 @@
-# License Decision Required
+# License Decision
 
-DataOwn does not yet have a selected root software license. Choose and add the actual `LICENSE` before publishing source, packages, templates, or release artifacts.
+- **Decision:** Apache-2.0 (`LICENSE`, `NOTICE`)
+- **Date:** 2026-12-03
+- **Recorded in:** `design-notes/0004-agent-capabilities.md`
 
-## Constraints
+## Why Apache-2.0
 
-- Do not copy code, templates, skill prose, or interface assets from Remotion without file-level legal review. The Remotion repository contains custom and mixed licensing.
-- Record third-party dependencies and their licenses before distribution.
-- Give every published package and template an explicit SPDX identifier or an explicit private/unlicensed status.
-- Include license files in built wheel, source distribution, npm package, and desktop artifacts.
+- It includes an explicit patent grant, which MIT lacks. That matters for a data tool
+  that companies may embed.
+- It is compatible with every runtime dependency: DuckDB, the MCP Python SDK, pydantic
+  and Typer are all MIT.
+- It is widely accepted by corporate open-source policies.
 
-## Candidate direction
+## Still owner-controlled
 
-If the goal is broad open-source adoption, evaluate Apache-2.0 and MIT. Apache-2.0 adds an explicit patent grant; MIT is shorter and widely understood. This is a project-owner decision, not an implementation default.
+- **Publication.** `pyproject.toml` keeps the `Private :: Do Not Upload` classifier, so
+  PyPI rejects an accidental upload. Remove it when you decide to publish.
+- **Copyright holder.** `NOTICE` names "Purnavu-12 and DataOwn contributors". Change it
+  if the copyright belongs to an organization.
+
+## Constraints that still apply
+
+- Do not copy code, templates, skill prose or interface assets from Remotion without
+  file-level legal review. Remotion uses custom and mixed licensing.
+- Record every new dependency's license in `NOTICE` before distribution.

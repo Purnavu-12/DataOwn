@@ -4,7 +4,8 @@ version = "0.1.0.dev0"
 description = "Local-first, AI-native data analysis with deterministic facts and verifiable lineage."
 readme = "README.md"
 requires-python = ">=3.11"
-# License intentionally unset until LICENSE-DECISION.md is resolved.
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Programming Language :: Python :: 3",
@@ -12,6 +13,8 @@ classifiers = [
     "Private :: Do Not Upload",
 ]
 dependencies = [
+    "duckdb>=1.1,<2",
+    "mcp>=2.3,<3",
     "pydantic>=2.7,<3",
     "typer>=0.12,<1",
 ]
@@ -49,6 +52,9 @@ ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "PTH"]
+# The profiler builds SQL from DuckDB-reported column names (escaped by _quote) and the one
+# parent-chosen file path (escaped literal). No agent or user text reaches these queries.
+"src/dataown/sandbox/worker.py" = ["S608"]
 
 [tool.mypy]
 python_version = "3.11"

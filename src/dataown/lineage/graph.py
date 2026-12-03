@@ -44,7 +44,7 @@ def compute_root(nodes: tuple[GraphNode, ...], edges: tuple[GraphEdge, ...]) -> 
     return _h(_DOMAIN_ROOT, "\n".join(leaves).encode("ascii"))
 
 
-def _asset_node(asset: SourceAsset) -> GraphNode:
+def asset_node(asset: SourceAsset) -> GraphNode:
     attrs = asset.model_dump(mode="json", exclude_none=True)
     if asset.error:
         return GraphNode(
@@ -65,7 +65,7 @@ def _asset_node(asset: SourceAsset) -> GraphNode:
 
 def build_inventory_graph(assets: list[SourceAsset]) -> LineageGraph:
     """A report root that derives from every readable source and records every failure."""
-    asset_nodes = tuple(_asset_node(a) for a in assets)
+    asset_nodes = tuple(asset_node(a) for a in assets)
     counts = {
         "sources": sum(1 for n in asset_nodes if n.type is NodeType.SOURCE_ASSET),
         "errors": sum(1 for n in asset_nodes if n.type is NodeType.ERROR),

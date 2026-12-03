@@ -2,18 +2,25 @@
 
 Every command has a ``--json`` mode whose stdout is a single JSON object, so
 coding agents and scripts can call DataOwn without scraping human output.
-Exit codes: 0 success, 1 verification or run failure, 2 usage error.
+Exit codes: 0 success, 1 run, verification or approval failure, 2 usage error.
+
+``approve`` is the one command meant only for a human: it refuses to run
+without an interactive terminal.
 """
 
 from __future__ import annotations
 
 import json
+import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from dataown import __version__
+from dataown.actions import service as actions
+from dataown.application.analyze import analyze_sources
 from dataown.application.inspect import inspect_sources
 from dataown.application.verify import verify_run
 
@@ -25,6 +32,13 @@ app = typer.Typer(
 )
 
 JsonFlag = Annotated[bool, typer.Option("--json", help="Print one JSON object to stdout.")]
+OutputRoot = Annotated[
+    Path | None,
+    typer.Option(help="Folder that will contain Report-DataOwn/. Defaults to the CWD."),
+]
+RunDir = Annotated[
+    Path, typer.Argument(exists=True, file_okay=False, help="A Report-DataOwn run directory.")
+]
 
 
 def _emit(payload: dict[str, object], as_json: bool, human: str) -> None:
@@ -54,10 +68,7 @@ def inspect(
     source: Annotated[
         Path, typer.Argument(exists=True, readable=True, help="A file or folder to inventory.")
     ],
-    output_root: Annotated[
-        Path | None,
-        typer.Option(help="Folder that will contain Report-DataOwn/. Defaults to the CWD."),
-    ] = None,
+    output_root: OutputRoot = None,
     as_json: JsonFlag = False,
 ) -> None:
     """Inventory sources read-only and commit a verifiable run under Report-DataOwn/."""
@@ -82,12 +93,55 @@ def inspect(
 
 
 @app.command()
-def verify(
-    run_dir: Annotated[
-        Path, typer.Argument(exists=True, file_okay=False, help="A Report-DataOwn run directory.")
+def analyze(
+    source: Annotated[
+        Path, typer.Argument(exists=True, readable=True, help="A file or folder to analyze.")
     ],
+    output_root: OutputRoot = None,
+    fan_in: Annotated[int, typer.Option(help="Evidence packets per batch: 5 or 10.")] = 5,
+    memory_limit: Annotated[str, typer.Option(help="DuckDB memory cap per profiler.")] = "512MB",
+    workers: Annotated[int | None, typer.Option(help="Parallel profiler sub-agents.")] = None,
+    no_memory: Annotated[bool, typer.Option("--no-memory", help="Ignore and skip memory.")] = False,
     as_json: JsonFlag = False,
 ) -> None:
+    """Profile structured files in a sandbox, analyze in batches, and commit one report."""
+    if fan_in not in (5, 10):
+        raise typer.BadParameter("must be 5 or 10", param_hint="--fan-in")
+    progress: Callable[[str], None] | None = (
+        None if as_json else (lambda m: typer.echo(m, err=True))
+    )
+    r = analyze_sources(
+        source,
+        output_root=output_root,
+        fan_in=fan_in,
+        memory_limit=memory_limit,
+        workers=workers,
+        use_memory=not no_memory,
+        progress=progress,
+    )
+    payload: dict[str, object] = {
+        "status": r.status,
+        "run_id": r.run_id,
+        "run_dir": str(r.run_dir),
+        "report_root": r.report_root,
+        "files": len(r.assets),
+        "findings": len(r.findings),
+        "batches": r.batches,
+        "quarantined": r.quarantined,
+        "cache_hits": r.cache_hits,
+        "prior_report_root": r.prior_root,
+    }
+    _emit(
+        payload,
+        as_json,
+        f"{r.status}: {len(r.findings)} finding(s)\nrun:  {r.run_dir}\nroot: {r.report_root}",
+    )
+    if r.status != "complete":
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def verify(run_dir: RunDir, as_json: JsonFlag = False) -> None:
     """Recompute the report root and re-hash sources. Exit 1 on any mismatch."""
     report = verify_run(run_dir)
     payload: dict[str, object] = {
@@ -100,3 +154,89 @@ def verify(
     _emit(payload, as_json, human)
     if not report.ok:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def propose(
+    run_dir: RunDir,
+    kind: Annotated[str, typer.Option(help="export_csv or sqlite_apply.")],
+    target: Annotated[Path, typer.Option(help="Output CSV path or SQLite database.")],
+    finding: Annotated[list[str], typer.Option(help="Finding id to include. Repeatable.")],
+    as_json: JsonFlag = False,
+) -> None:
+    """Propose an irreversible action. Nothing runs until a human approves it."""
+    try:
+        p = actions.propose(run_dir, kind, finding, target)
+    except (ValueError, actions.ActionRefused) as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    payload: dict[str, object] = {
+        "proposal_id": p.id,
+        "status": p.status,
+        "preview": p.preview,
+        "next": f"dataown approve {run_dir} {p.id}",
+    }
+    _emit(
+        payload,
+        as_json,
+        f"proposed {p.id} ({p.status})\n{p.preview['effect']}\n"
+        f'A human must run: dataown approve "{run_dir}" {p.id}',
+    )
+
+
+def _is_interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+@app.command()
+def approve(
+    run_dir: RunDir,
+    proposal_id: Annotated[str, typer.Argument(help="Proposal id from `dataown propose`.")],
+    reject: Annotated[bool, typer.Option("--reject", help="Reject instead of approving.")] = False,
+) -> None:
+    """HUMAN ONLY. Review a proposal and type its code to execute it, or --reject it."""
+    if not _is_interactive():
+        typer.echo(
+            "refused: approve needs an interactive terminal; an agent cannot approve.", err=True
+        )
+        raise typer.Exit(code=1)
+    try:
+        prop = actions.get_proposal(run_dir, proposal_id)
+    except actions.ActionRefused as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    pv = prop["preview"]
+    typer.echo(
+        f"\nIRREVERSIBLE ACTION {proposal_id}\n  kind:   {pv['kind']}\n"
+        f"  effect: {pv['effect']}\n  rows:   {pv['rows']} ({', '.join(pv['columns'])})\n"
+        f"  state:  {prop['state']}"
+    )
+    if reject:
+        actions.reject(run_dir, proposal_id, decided_by="cli-human")
+        typer.echo("rejected")
+        return
+    if prop["state"] == "previously_rejected":
+        typer.echo("  note:   you rejected this same action before.")
+    code = typer.prompt(f"Type {prop['confirmation_code']} to execute, anything else to cancel")
+    if code.strip().upper() != prop["confirmation_code"]:
+        typer.echo("cancelled; nothing was executed")
+        raise typer.Exit(code=1)
+    try:
+        result = actions.execute(run_dir, proposal_id, confirmation=code, decided_by="cli-human")
+    except (actions.ActionRefused, OSError) as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(result, indent=2))
+
+
+@app.command()
+def mcp(
+    root: Annotated[list[Path], typer.Option(help="Folder the server may read. Repeatable.")],
+) -> None:
+    """Run the MCP server on stdio, confined to the given root folders."""
+    from dataown.interfaces.mcp.server import serve_stdio
+
+    for r in root:
+        if not r.is_dir():
+            raise typer.BadParameter(f"{r} is not a folder", param_hint="--root")
+    serve_stdio(root)
