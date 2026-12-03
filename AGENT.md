@@ -1,0 +1,117 @@
+# DataOwn Agent Guide
+
+This file is the canonical team guide for humans and coding agents. Read it before planning or changing DataOwn. Personal instructions belong in `AGENT.local.md` and must not weaken the safety rules here.
+
+## Mission
+
+Build a local-first analysis engine that converts mixed files into deterministic facts, privacy-controlled interpretations, validated charts, and a traceable report graph. Preserve user ownership: inputs remain unchanged and outputs remain portable.
+
+## Non-negotiable invariants
+
+1. **Read-only inputs.** Never edit, rename, move, delete, or normalize a source file in place.
+2. **Contained writes.** A run may write only inside its unique `Report-DataOwn/<timestamp>-<run-id>/` directory.
+3. **Deterministic authority.** Counts, totals, ranges, and identities come from DuckDB, Polars, or explicit deterministic code. LLM output cannot overwrite measured facts.
+4. **Privacy before prompting.** Build model prompts from allowlisted, redacted evidence packets. Never send an unrestricted file or raw table dump.
+5. **Complete provenance.** Every finding and chart must resolve through directed lineage edges to facts and source locators.
+6. **Visible uncertainty.** Label claims as `MEASURED`, `EXTRACTED`, `INFERRED`, `AMBIGUOUS`, or `FAILED`.
+7. **Partial failure is explicit.** Quarantine failures, continue independent branches, and report lost coverage.
+8. **Commit artifacts as one generation.** Persist canonical artifacts before marking the manifest successful.
+9. **No hidden network behavior.** Provider calls and remote access require explicit configuration and auditable metadata.
+10. **No downstream writes in v1.** DataOwn may propose actions but cannot execute production mutations.
+
+## Intended architecture
+
+Use a Python-first repository with clear runtime boundaries rather than copying Remotion's package count.
+
+```text
+src/dataown/
+  domain/          # versioned models, graph schema, invariants
+  application/     # use cases shared by CLI, API, and MCP
+  ingest/          # file discovery and format adapters
+  analytics/       # DuckDB/Polars deterministic facts
+  privacy/         # classification, redaction, prompt policy
+  pipeline/        # packet planning, execution, synthesis, recovery
+  lineage/         # directed multigraph and root hashing
+  reporting/       # findings, charts, Markdown, portable HTML
+  storage/         # guarded run store and generation commits
+  providers/       # optional model adapters
+  interfaces/
+    cli/
+    api/
+    mcp/
+web/               # React/Vite Studio UI
+skills/dataown/     # canonical user-facing Agent Skill
+templates/          # small, centrally registered project templates
+tests/              # unit, pipeline, schema, CLI, MCP, UI, packaging
+```
+
+Do not create a package merely to imitate a monorepo. Split code only for a real runtime, dependency, security, public API, or release boundary.
+
+## Layer rules
+
+- `domain` imports no framework, database, web, CLI, or provider code.
+- `application` depends on domain interfaces, not FastAPI, Typer, or MCP transport details.
+- Input adapters return typed normalized contracts.
+- Only `storage` owns run-directory writes.
+- Browser code cannot access the filesystem directly.
+- The local server validates every path and serves only configured runs and source roots.
+- CLI, API, MCP, and desktop wrappers call the same application services.
+- Optional analysis failures cannot invalidate the canonical deterministic graph.
+
+## Repository workflow
+
+Before a substantial change:
+
+1. Read `memory/CURRENT.md` and relevant prior-art notes.
+2. Check `AGENT.local.md` if it exists.
+3. Create or update a dated note under `design-notes/` describing the problem, options, decision, and consequences.
+4. Put formulas, complexity analysis, and invariants under `math/`, not in transient chat.
+5. Implement one vertical increment with a runnable demonstration.
+6. Update tests that assert the changed requirement.
+7. Update `memory/CURRENT.md` with status, decisions, evidence, and next actions.
+
+## Test expectations
+
+When application code exists, use test-driven increments:
+
+- write the behavioral test first;
+- implement the smallest coherent path;
+- verify the public surface, not private call counts;
+- use fake model providers in the default suite;
+- keep tests independent of user home, credentials, and network;
+- test Windows paths and line endings;
+- compare graph structure and invariants instead of snapshotting entire generated JSON;
+- build and inspect wheel and source distributions before release.
+
+## Security expectations
+
+- Resolve paths canonically and reject traversal, symlink escape, and alternate Windows-path forms.
+- Use loopback-only HTTP by default, validate `Origin`, and require a per-launch token.
+- Constrain MCP project IDs to configured roots; never accept arbitrary absolute paths.
+- Cap file, graph, request, prompt, result, memory, thread, and spill sizes.
+- Treat file contents, extracted text, and model responses as untrusted data.
+- Keep secrets out of logs, manifests, reports, and test snapshots.
+- Do not download or execute packages from hooks or ordinary analysis runs.
+
+## Prior-art policy
+
+Architectural ideas may be studied. Do not copy implementation or prose unless its exact license permits the intended use and attribution requirements are met.
+
+- Remotion's repository has mixed and custom licensing. Use its separation and product patterns only as inspiration.
+- Graphify provides useful pipeline and graph patterns, but DataOwn must keep its own typed schemas, privacy model, and artifact transaction design.
+
+Research records and source links live in `prior-art/`.
+
+## Documentation ownership
+
+- `README.md`: product entry point
+- `AGENT.md`: stable team rules
+- `AGENT.local.md`: ignored local overrides
+- `design-notes/`: decisions before implementation
+- `prior-art/`: external findings with source revision
+- `math/`: formulas and algorithmic invariants
+- `memory/CURRENT.md`: current resumable state
+- `IDENTITY.md`: tracked persona template
+- `USER.md`: tracked preference template
+
+Do not use `memory/` as a substitute for durable architecture documentation. Promote stable decisions into `AGENT.md`, `design-notes/`, or formal architecture records.

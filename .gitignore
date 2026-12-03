@@ -1,0 +1,36 @@
+# Local contributor and agent overrides
+AGENT.local.md
+
+# Generated analysis runs
+Report-DataOwn/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+dist/
+build/
+*.egg-info/
+
+# Node
+node_modules/
+web/dist/
+coverage/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Temporary artifacts
+*.tmp
+*.log
