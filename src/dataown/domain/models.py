@@ -135,6 +135,10 @@ class SourceProfile(_Frozen):
     encoding_inferred: bool = False
     delimiter: str | None = Field(default=None, max_length=1)
     ragged_rows: int = Field(default=0, ge=0)
+    # ndjson: lines that were not JSON objects and were left out of the table.
+    skipped_rows: int = Field(default=0, ge=0)
+    # ';' csv: text columns read as numbers because every value had a decimal comma.
+    decimal_comma: tuple[str, ...] = ()
 
 
 class DocumentSection(_Frozen):

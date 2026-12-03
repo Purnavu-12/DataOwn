@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-PROFILER = "duckdb-profile-v4"
+PROFILER = "duckdb-profile-v5"
 DOC_PROFILER = "doc-extract-v1"
 READERS = {
     "csv": "read_csv({p}, header=true, sample_size=-1, buffer_size={buf}{opts})",
@@ -397,6 +397,76 @@ def _xlsx_to_csv(path: str, spill: Path) -> list[tuple[str, Path]]:
     return out
 
 
+def _clean_ndjson(path: str, spill: Path) -> tuple[str, int]:
+    """Keep only lines that are JSON objects; return ``(readable path, lines skipped)``.
+
+    DuckDB's own ``ignore_errors`` turns a broken line into an all-null row, which would
+    invent data. Blank lines are not records and are not counted. The copy goes to the
+    spill folder; the source is never touched.
+    """
+
+    def lines() -> Any:
+        with Path(path).open("rb") as handle:
+            for n, raw in enumerate(handle):
+                line = raw.removeprefix(codecs.BOM_UTF8) if n == 0 else raw
+                if line.strip():
+                    yield line
+
+    def is_object(line: bytes) -> bool:
+        try:
+            return isinstance(json.loads(line), dict)
+        except ValueError:
+            return False
+
+    skipped = sum(1 for line in lines() if not is_object(line))
+    if not skipped:
+        return path, 0
+    target = spill / "clean.ndjson"
+    with target.open("wb") as out:
+        for line in lines():
+            if is_object(line):
+                out.write(line.rstrip(b"\r\n") + b"\n")
+    return target.as_posix(), skipped
+
+
+_DECIMAL_COMMA = r"[+-]?\d+(,\d+)?"
+_THOUSANDS = r"[+-]?\d+,\d{3}"
+
+
+def _decimal_comma_columns(con: Any) -> list[str]:
+    """Turn text columns such as ``1,5`` / ``9,99`` into DOUBLE; return their names.
+
+    Only for ``;`` files, where a comma cannot be the separator. Every non-null value must
+    be a decimal-comma number and at least one must show a decimal comma that is not a
+    possible thousands group (``1,234`` is ambiguous, so it stays text).
+    shortcut: dotted thousands such as ``1.234,5`` stay text; add a pattern if one shows up.
+    """
+    names = [
+        str(n)
+        for n, t, *_ in con.execute("DESCRIBE src").fetchall()[:MAX_COLUMNS]
+        if str(t).upper() == "VARCHAR"
+    ]
+    if not names:
+        return []
+    exprs = []
+    for n in names:
+        q = _quote(n)
+        exprs.append(
+            f"count({q}) = count(*) FILTER (WHERE regexp_full_match({q}, '{_DECIMAL_COMMA}'))"
+            f" AND count(*) FILTER (WHERE {q} LIKE '%,%'"
+            f" AND NOT regexp_full_match({q}, '{_THOUSANDS}')) > 0 AND count({q}) > 0"
+        )
+    verdicts = con.execute("SELECT " + ", ".join(exprs) + " FROM src").fetchone()
+    found = [n for n, ok in zip(names, verdicts, strict=True) if ok]
+    for n in found:
+        q = _quote(n)
+        con.execute(
+            f"ALTER TABLE src ALTER COLUMN {q} SET DATA TYPE DOUBLE"
+            f" USING replace({q}, ',', '.')::DOUBLE"
+        )
+    return found
+
+
 def run_table(job: dict[str, Any]) -> list[dict[str, Any]]:
     fmt = job["format"]
     spill = Path(job["spill_dir"])
@@ -413,9 +483,14 @@ def run_table(job: dict[str, Any]) -> list[dict[str, Any]]:
             path, encoding, guessed = _prepare_csv(path, spill)
             delim = _sniff_delimiter(path, fmt)
             meta = {"encoding": encoding, "encoding_inferred": guessed, "delimiter": delim}
+        if fmt == "ndjson":
+            path, skipped = _clean_ndjson(path, spill)
+            meta = {"skipped_rows": skipped}
         con = _connect(path, spill.as_posix(), mem, threads)
         try:
             tolerant = _load(con, path, fmt, mem, delim)
+            if delim == ";":
+                meta["decimal_comma"] = _decimal_comma_columns(con)
             if tolerant and delim is not None:
                 meta["ragged_rows"] = _ragged_rows(path, delim)
             return [_profile_table(con, job, fmt, None) | meta]

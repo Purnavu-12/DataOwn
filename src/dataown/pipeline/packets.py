@@ -69,6 +69,10 @@ def packets_for(profile: SourceProfile, alias: str, key: str | None = None) -> l
     }
     if profile.encoding_inferred:
         table["encoding"] = profile.encoding
+    if profile.skipped_rows:
+        table["skipped_rows"] = profile.skipped_rows
+    if profile.decimal_comma:
+        table["decimal_comma"] = list(profile.decimal_comma)
     if profile.ragged_rows:
         table["ragged_rows"] = profile.ragged_rows
     out = [Packet(_pid(table), key, table)]
