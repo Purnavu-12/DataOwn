@@ -412,7 +412,7 @@ def _table_card(key: str, t: SourceProfile, name: str, idx: int) -> str:
     return (
         f'<article class="card" id="t-{idx}"><header><h3>{title}</h3>'
         f'<span class="mono muted">{t.format} · {t.row_count:,} rows · '
-        f"{len(t.columns)} columns</span></header>"
+        f"{t.total_columns} columns</span></header>"
         f'<div class="charts">{charts or "<p class=muted>No chartable columns.</p>"}</div>'
         '<div class="tablewrap"><table class="cols"><thead><tr><th>Column</th>'
         "<th>Type</th><th>Empty</th>"

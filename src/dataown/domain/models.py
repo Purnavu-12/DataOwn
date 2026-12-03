@@ -126,6 +126,10 @@ class SourceProfile(_Frozen):
     sheet: str | None = None
     row_count: int = Field(ge=0)
     columns: tuple[ColumnProfile, ...]
+    # True width of the table. ``columns`` stops at the profiling limit, so
+    # ``columns_truncated`` columns were not profiled. None on profiles that predate this.
+    column_count: int | None = Field(default=None, ge=0)
+    columns_truncated: int = Field(default=0, ge=0)
     correlations: tuple[Correlation, ...] = ()
     profiler: str
     # csv/tsv only: how the text was decoded (``encoding_inferred`` when guessed, not declared
@@ -141,6 +145,10 @@ class SourceProfile(_Frozen):
     decimal_comma: tuple[str, ...] = ()
     # the first row looked like data, so column names were replaced by ``column-N``
     header_looks_like_data: bool = False
+
+    @property
+    def total_columns(self) -> int:
+        return self.column_count if self.column_count is not None else len(self.columns)
 
 
 class DocumentSection(_Frozen):

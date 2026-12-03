@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-PROFILER = "duckdb-profile-v6"
+PROFILER = "duckdb-profile-v7"
 DOC_PROFILER = "doc-extract-v1"
 READERS = {
     "csv": "read_csv({p}, header=true, sample_size=-1, buffer_size={buf}{opts})",
@@ -56,6 +56,8 @@ HIST_BINS = 10
 MAX_MONTHS = 120
 MAX_CORR_COLUMNS = 12
 MAX_COLUMNS = 500
+MAX_TYPE_CHARS = 200
+OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 MAX_SECTIONS = 200
 EXCERPT_CHARS = 300
 _WORD = re.compile(r"\w+", re.UNICODE)
@@ -77,6 +79,10 @@ class UnsupportedFormat(Exception):
 
 class UnsupportedEncoding(Exception):
     pass
+
+
+class OleContainer(Exception):
+    """An OOXML name on an old OLE2 container: encrypted or legacy Office file."""
 
 
 def _quote(identifier: str) -> str:
@@ -344,9 +350,11 @@ def _profile_table(con: Any, job: dict[str, Any], fmt: str, sheet: str | None) -
     from dataown.privacy.classify import header_labels
 
     rows = int(con.execute("SELECT count(*) FROM src").fetchone()[0])
-    described = con.execute("DESCRIBE src").fetchall()[:MAX_COLUMNS]
+    every = con.execute("DESCRIBE src").fetchall()
+    described = every[:MAX_COLUMNS]
     top_k = int(job.get("top_k", 5))
-    columns = [_column(con, str(n), str(t), rows, top_k) for n, t, *_ in described]
+    # Type strings of deeply nested JSON can run to thousands of characters.
+    columns = [_column(con, str(n), str(t)[:MAX_TYPE_CHARS], rows, top_k) for n, t, *_ in described]
     corr = _correlations(con, columns)
     # Headers can hold personal data (a data row read as the header). Queries above used the
     # real names; everything that leaves the sandbox gets the safe label.
@@ -363,6 +371,8 @@ def _profile_table(con: Any, job: dict[str, Any], fmt: str, sheet: str | None) -
         "sheet": sheet,
         "row_count": rows,
         "columns": columns,
+        "column_count": len(every),
+        "columns_truncated": len(every) - len(described),
         "correlations": corr,
         "profiler": PROFILER,
         "header_looks_like_data": header_is_data,
@@ -632,6 +642,10 @@ def run_document(job: dict[str, Any]) -> dict[str, Any]:
 
 def run_one(job: dict[str, Any]) -> dict[str, Any]:
     try:
+        if job["format"] in ("xlsx", "docx"):
+            with Path(job["path"]).open("rb") as handle:
+                if handle.read(len(OLE_MAGIC)) == OLE_MAGIC:
+                    raise OleContainer(job["format"])
         if job["format"] in DOCUMENT_FORMATS:
             return {"ok": True, "document": run_document(job)}
         return {"ok": True, "profiles": run_table(job)}

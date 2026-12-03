@@ -155,6 +155,8 @@ def _table_problems(p: SourceProfile) -> list[str]:
             q1, q2, q3 = c.quantiles
             if not q1 <= q2 + _EPS or not q2 <= q3 + _EPS:
                 problems.append(f"{c.name}: quantiles out of order")
+    if p.column_count is not None and (p.column_count != len(p.columns) + p.columns_truncated):
+        problems.append("column_count does not match profiled plus truncated columns")
     known = set(names)
     for r in p.correlations:
         if r.a not in known or r.b not in known or r.a == r.b:
