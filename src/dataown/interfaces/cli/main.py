@@ -289,12 +289,17 @@ def approve(
         return
     if prop["state"] == "previously_rejected":
         typer.echo("  note:   you rejected this same action before.")
-    code = typer.prompt(f"Type {prop['confirmation_code']} to execute, anything else to cancel")
-    if code.strip().upper() != prop["confirmation_code"]:
+    try:
+        code = actions.begin_approval(run_dir, proposal_id)
+    except actions.ActionRefused as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typed = typer.prompt(f"Type {code} to execute, anything else to cancel")
+    if typed.strip().upper() != code:
         typer.echo("cancelled; nothing was executed")
         raise typer.Exit(code=1)
     try:
-        result = actions.execute(run_dir, proposal_id, confirmation=code, decided_by="cli-human")
+        result = actions.execute(run_dir, proposal_id, confirmation=typed, decided_by="cli-human")
     except (actions.ActionRefused, OSError) as exc:
         typer.echo(f"refused: {exc}", err=True)
         raise typer.Exit(code=1) from exc

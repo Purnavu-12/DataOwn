@@ -11,7 +11,7 @@ from pathlib import Path
 
 from dataown.domain.canonical import MANIFEST_NAME, REPORT_DIR_NAME
 
-RUN_ID = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{8}$")
+RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}", re.ASCII)
 
 
 class RootError(ValueError):
@@ -38,7 +38,7 @@ class Roots:
         return next(r for r in self.roots if path == r or path.is_relative_to(r))
 
     def run(self, run_id: str) -> Path:
-        if not RUN_ID.match(run_id):
+        if not RUN_ID.fullmatch(run_id):
             raise RootError("run_id must look like 20261203T083326Z-a8f1f16b")
         for r in self.roots:
             candidate = r / REPORT_DIR_NAME / run_id
@@ -54,6 +54,6 @@ class Roots:
                 found += [
                     d
                     for d in reports.iterdir()
-                    if RUN_ID.match(d.name) and (d / MANIFEST_NAME).is_file()
+                    if RUN_ID.fullmatch(d.name) and (d / MANIFEST_NAME).is_file()
                 ]
         return sorted(found, key=lambda d: d.name, reverse=True)

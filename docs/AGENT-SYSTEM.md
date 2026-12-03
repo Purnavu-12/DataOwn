@@ -36,7 +36,7 @@ Everything else writes only inside `Report-DataOwn/`.
 2. Owner policy `~/.dataown/policy.toml` must enable actions and allow the target.
    Default: report-only. DataOwn never writes this file.
 3. Run re-verified at execution time; stale runs are refused.
-4. **Human confirmation of a 6-character code:**
+4. **Human confirmation of a random 8-character code** (new per approval, shown only to the human, one attempt, 10 minutes; the annex keeps only a salted hash):
    - CLI `dataown approve`: refuses without an interactive terminal, so an agent
      driving a shell through pipes cannot approve;
    - MCP `execute_action`: `destructiveHint` makes the host ask for tool approval,

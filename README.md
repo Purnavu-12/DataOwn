@@ -47,7 +47,7 @@ Open the dashboard on a folder that contains `Report-DataOwn/`:
 uv run dataown studio --root . --open
 ```
 
-It prints a link with a one-time token and listens on 127.0.0.1 only. Use **New analysis** in
+It prints a link with a per-launch token and listens on 127.0.0.1 only. Use **New analysis** in
 the top bar to analyze more data, and **Share view** to see names as `report.html` shows them.
 
 Try it on generated demo data: `uv run python scripts/make_demo.py demo`, then open the

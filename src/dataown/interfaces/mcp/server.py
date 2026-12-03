@@ -61,6 +61,13 @@ def _guard(fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
         raise ToolError(str(exc)) from exc
 
 
+def _non_negative(value: int, name: str) -> int:
+    """A negative cursor/offset would slice from the end of the data; refuse it."""
+    if value < 0:
+        raise ToolError(f"{name} must be 0 or more")
+    return value
+
+
 def _cap(payload: dict[str, Any]) -> dict[str, Any]:
     """Shrink list fields until the JSON fits MAX_RESULT_BYTES; say what was dropped."""
     text = json.dumps(payload, default=str)
@@ -124,6 +131,7 @@ def build_server(roots: list[Path]) -> MCPServer:
         """List committed runs, newest first."""
         runs = allowed.all_runs()
         limit = max(1, min(limit, MAX_LIMIT))
+        cursor = _non_negative(cursor, "cursor")
         page = runs[cursor : cursor + limit]
         items = []
         for d in page:
@@ -193,6 +201,7 @@ def build_server(roots: list[Path]) -> MCPServer:
     def get_report(run_id: str, offset: int = 0, max_chars: int = 8000) -> dict[str, Any]:
         """Read REPORT.md in bounded chunks. Page with offset."""
         text = (allowed.run(run_id) / "REPORT.md").read_text(encoding="utf-8")
+        offset = _non_negative(offset, "offset")
         max_chars = max(500, min(max_chars, 16_000))
         chunk = text[offset : offset + max_chars]
         nxt = offset + max_chars if offset + max_chars < len(text) else None
@@ -208,6 +217,7 @@ def build_server(roots: list[Path]) -> MCPServer:
         found = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
         found = [f for f in found if f["severity"] >= min_severity]
         limit = max(1, min(limit, MAX_LIMIT))
+        cursor = _non_negative(cursor, "cursor")
         nxt = cursor + limit if cursor + limit < len(found) else None
         return _cap(
             {"findings": found[cursor : cursor + limit], "next_cursor": nxt, "total": len(found)}
@@ -284,10 +294,14 @@ def build_server(roots: list[Path]) -> MCPServer:
                 "run `dataown approve` in a terminal instead"
             )
         pv = prop["preview"]
+        try:
+            code = actions.begin_approval(run, proposal_id)
+        except actions.ActionRefused as exc:
+            raise ToolError(str(exc)) from exc
         message = (
             f"DataOwn wants to perform an IRREVERSIBLE action.\n"
             f"Action: {pv['kind']}\nEffect: {pv['effect']}\nRows: {pv['rows']}\n"
-            f"Run: {run_id}\nTo approve, type the code {prop['confirmation_code']}."
+            f"Run: {run_id}\nTo approve, type the code {code}."
             f" Decline to reject."
         )
         answer = await ctx.elicit(message, Approval)
