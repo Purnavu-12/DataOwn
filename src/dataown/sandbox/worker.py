@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-PROFILER = "duckdb-profile-v5"
+PROFILER = "duckdb-profile-v6"
 DOC_PROFILER = "doc-extract-v1"
 READERS = {
     "csv": "read_csv({p}, header=true, sample_size=-1, buffer_size={buf}{opts})",
@@ -341,10 +341,21 @@ def _correlations(con: Any, columns: list[dict[str, Any]]) -> list[dict[str, Any
 
 
 def _profile_table(con: Any, job: dict[str, Any], fmt: str, sheet: str | None) -> dict[str, Any]:
+    from dataown.privacy.classify import header_labels
+
     rows = int(con.execute("SELECT count(*) FROM src").fetchone()[0])
     described = con.execute("DESCRIBE src").fetchall()[:MAX_COLUMNS]
     top_k = int(job.get("top_k", 5))
     columns = [_column(con, str(n), str(t), rows, top_k) for n, t, *_ in described]
+    corr = _correlations(con, columns)
+    # Headers can hold personal data (a data row read as the header). Queries above used the
+    # real names; everything that leaves the sandbox gets the safe label.
+    labels, header_is_data = header_labels([c["name"] for c in columns])
+    safe = {c["name"]: label for c, label in zip(columns, labels, strict=True)}
+    for c in columns:
+        c["name"] = safe[c["name"]]
+    for r in corr:
+        r["a"], r["b"] = safe[r["a"]], safe[r["b"]]
     return {
         "path": job["rel_path"],
         "sha256": job["sha256"],
@@ -352,8 +363,9 @@ def _profile_table(con: Any, job: dict[str, Any], fmt: str, sheet: str | None) -
         "sheet": sheet,
         "row_count": rows,
         "columns": columns,
-        "correlations": _correlations(con, columns),
+        "correlations": corr,
         "profiler": PROFILER,
+        "header_looks_like_data": header_is_data,
     }
 
 
@@ -493,7 +505,12 @@ def run_table(job: dict[str, Any]) -> list[dict[str, Any]]:
                 meta["decimal_comma"] = _decimal_comma_columns(con)
             if tolerant and delim is not None:
                 meta["ragged_rows"] = _ragged_rows(path, delim)
-            return [_profile_table(con, job, fmt, None) | meta]
+            profile = _profile_table(con, job, fmt, None)
+            if meta.get("decimal_comma"):  # real names in, safe labels out
+                real = [str(r[0]) for r in con.execute("DESCRIBE src").fetchall()[:MAX_COLUMNS]]
+                safe = dict(zip(real, (c["name"] for c in profile["columns"]), strict=True))
+                meta["decimal_comma"] = [safe[n] for n in meta["decimal_comma"] if n in safe]
+            return [profile | meta]
         finally:
             con.close()
     profiles = []

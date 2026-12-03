@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-POLICY_VERSION = "privacy-v3"
+POLICY_VERSION = "privacy-v4"
 
 _NAME_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("email column", re.compile(r"e[-_ ]?mail", re.I)),
@@ -105,6 +105,114 @@ def embedded_reason(value: str) -> str | None:
         return None
     kinds = redact_text(v)[1]
     return f"{EMBEDDED_REASON} ({', '.join(sorted(kinds))})" if kinds else None
+
+
+_YEAR = re.compile(r"^(19|20|21)\d{2}$")
+_NUMBER = re.compile(r"^[+-]?\d+([.,]\d+)?$")
+_PERSON = re.compile(r"^[A-Z][a-z]+(?:[ '-][A-Z][a-z]+){1,2}$")
+# shortcut: two capitalized words are only "a person" when no word is common header vocabulary;
+# a real name list would catch more, at the cost of shipping one.
+_HEADER_WORDS = frozenset(
+    [
+        "account",
+        "active",
+        "address",
+        "amount",
+        "average",
+        "balance",
+        "birth",
+        "category",
+        "city",
+        "client",
+        "code",
+        "color",
+        "company",
+        "cost",
+        "count",
+        "country",
+        "created",
+        "currency",
+        "customer",
+        "date",
+        "day",
+        "department",
+        "description",
+        "discount",
+        "email",
+        "end",
+        "first",
+        "group",
+        "hours",
+        "id",
+        "item",
+        "last",
+        "level",
+        "month",
+        "name",
+        "number",
+        "order",
+        "paid",
+        "payment",
+        "phone",
+        "price",
+        "product",
+        "quantity",
+        "rate",
+        "region",
+        "revenue",
+        "sales",
+        "score",
+        "sku",
+        "start",
+        "state",
+        "status",
+        "street",
+        "tax",
+        "time",
+        "title",
+        "total",
+        "type",
+        "unit",
+        "updated",
+        "user",
+        "value",
+        "week",
+        "year",
+        "zip",
+    ]
+)
+
+
+def _identifier_header(name: str) -> bool:
+    v = name.strip()
+    return bool(value_reason(v) or redact_text(v)[1])
+
+
+def _data_like_header(name: str) -> bool:
+    v = name.strip()
+    if _YEAR.match(v):
+        return False  # pivot tables use years as column names
+    if _NUMBER.match(v) or _identifier_header(v):
+        return True
+    return bool(_PERSON.match(v)) and not any(w.lower() in _HEADER_WORDS for w in v.split())
+
+
+def header_labels(names: list[str]) -> tuple[list[str], bool]:
+    """Names safe to show, and whether the header row looks like a data row.
+
+    A header that holds an email, SSN, card or phone is replaced by ``column-N``. When the
+    row looks like data (it has a number or identifier and at least half the cells are
+    numbers, identifiers or person names), no name can be trusted and all are replaced.
+    """
+    flags = [_data_like_header(n) for n in names]
+    has_value = any(_NUMBER.match(n.strip()) or _identifier_header(n) for n in names)
+    is_data = len(names) >= 2 and has_value and sum(flags) * 2 >= len(names)
+    all_people = len(names) >= 2 and all(
+        _PERSON.match(n.strip()) and flags[i] for i, n in enumerate(names)
+    )
+    if is_data or all_people:
+        return [f"column-{i + 1}" for i in range(len(names))], True
+    return [f"column-{i + 1}" if _identifier_header(n) else n for i, n in enumerate(names)], False
 
 
 def name_reason(column: str) -> str | None:
