@@ -133,7 +133,7 @@ def render_analysis_report(
             sens = ", ".join(c.name for c in t.columns if c.sensitive) or "none"
             lines.append(
                 f"| {aliases[t.path]} | {_escape(t.path)} | {_escape(t.sheet or '')}"
-                f" | {t.row_count:,} | {len(t.columns)} | {_escape(sens)} |"
+                f" | {t.row_count:,} | {t.total_columns} | {_escape(sens)} |"
             )
     if documents:
         lines += [

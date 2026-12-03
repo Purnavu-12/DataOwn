@@ -265,6 +265,17 @@ def analyze_batch(batch: Batch) -> list[Finding]:
                         p.id,
                     )
                 )
+            if d.get("columns_truncated"):
+                findings.append(
+                    _finding(
+                        f"{d['source']} has {d['columns']:,} columns; {d['columns_truncated']:,}"
+                        " were not profiled (profiling stops after the first"
+                        f" {d['columns'] - d['columns_truncated']:,}).",
+                        Confidence.MEASURED,
+                        2,
+                        p.id,
+                    )
+                )
             if d.get("skipped_rows"):
                 findings.append(
                     _finding(

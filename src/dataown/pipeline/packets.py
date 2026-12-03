@@ -64,13 +64,15 @@ def packets_for(profile: SourceProfile, alias: str, key: str | None = None) -> l
         "source": alias,
         "format": profile.format,
         "rows": profile.row_count,
-        "columns": len(profile.columns),
+        "columns": profile.total_columns,
         "content": profile.sha256[:16],
     }
     if profile.header_looks_like_data:
         table["header_looks_like_data"] = True
     if profile.encoding_inferred:
         table["encoding"] = profile.encoding
+    if profile.columns_truncated:
+        table["columns_truncated"] = profile.columns_truncated
     if profile.skipped_rows:
         table["skipped_rows"] = profile.skipped_rows
     if profile.decimal_comma:

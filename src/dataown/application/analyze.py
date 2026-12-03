@@ -58,6 +58,18 @@ from dataown.storage.run_store import RunStore, utc_now_iso
 ProgressFn = Callable[[str], None]
 FILES_PER_PROCESS = 8
 EXTRACTABLE = (*TABLE_FORMATS, "xls", *DOCUMENT_FORMATS)
+
+
+def friendly_error(error: str, fmt: str) -> str:
+    """Readable reason for a sandbox failure; unknown worker errors name the format and type."""
+    if error in FRIENDLY_ERRORS:
+        return FRIENDLY_ERRORS[error]
+    prefix = "worker error: "
+    if error.startswith(prefix):
+        return f"could not read {fmt}: {error[len(prefix) :]}"
+    return error
+
+
 FRIENDLY_ERRORS = {
     "worker error: UnsupportedFormat": "legacy .xls is not supported; save it as .xlsx",
     "worker error: UnsupportedEncoding": "text encoding not supported (UTF-16 needs a BOM)",
@@ -66,6 +78,8 @@ FRIENDLY_ERRORS = {
     "worker error: IOException": "file is corrupt or not in the format its name says",
     "worker error: BadZipFile": "file is corrupt or not in the format its name says",
     "worker error: PdfReadError": "PDF is corrupt or unreadable",
+    "worker error: PdfStreamError": "PDF is corrupt or unreadable",
+    "worker error: OleContainer": "encrypted or legacy Office file",
     "worker error: OutOfMemoryException": "file needs more memory than --memory-limit allows",
 }
 
@@ -190,7 +204,7 @@ def analyze_sources(
         for a, outcome in zip(group, outcomes, strict=True):
             if not outcome.ok or outcome.payload is None:
                 err = outcome.error or "sandbox failed"
-                results.append((a, None, FRIENDLY_ERRORS.get(err, err)))
+                results.append((a, None, friendly_error(err, a.format)))
                 continue
             path = io_path(source_root / a.path)
             result: Extraction | None
