@@ -89,7 +89,7 @@ class MemoryStore(GuardedDir):
         matches = [
             r
             for r in self._lines("runs.jsonl")
-            if r.get("source_key") == key and r.get("status") == "complete"
+            if r.get("source_key") == key and r.get("status") in ("complete", "partial")
         ]
         return matches[-1] if matches else None
 

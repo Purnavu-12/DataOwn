@@ -420,7 +420,7 @@ function renderLeftBody() {
   if (S.left === 'runs') {
     var runs = S.runs.filter(function (r) { return !q || (r.run_id + ' ' + r.source_name + ' ' + r.command).toLowerCase().indexOf(q) >= 0; });
     b.innerHTML = runs.length ? '<ul class="grp">' + runs.map(function (r) {
-      var cls = r.status !== 'complete' ? 'failed' : r.command === 'inspect' ? 'inspect' : '';
+      var cls = r.status === 'failed' ? 'failed' : r.status === 'partial' ? 'partial' : r.command === 'inspect' ? 'inspect' : '';
       return '<li><button type="button" class="item run" data-run="' + esc(r.run_id) + '" aria-current="' + (r.run_id === S.runId) + '">' +
         '<span class="it"><span class="dot ' + cls + '"></span> ' + esc(when(r.created_at)) + ' · ' + esc(r.command) + '</span>' +
         '<span class="id">' + esc(r.source_name) + ' · ' + fmt(r.files) + ' files · ' + fmt(r.findings) + ' findings' +

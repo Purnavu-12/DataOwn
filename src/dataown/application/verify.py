@@ -41,8 +41,10 @@ def verify_run(run_dir: Path) -> VerifyReport:
         return report
 
     report.report_root = manifest.report_root
-    if manifest.status is not RunStatus.COMPLETE:
-        report.problems.append(f"manifest status is {manifest.status.value}, not complete")
+    if manifest.status not in (RunStatus.COMPLETE, RunStatus.PARTIAL):
+        report.problems.append(
+            f"manifest status is {manifest.status.value}, not complete or partial"
+        )
 
     graph_path = run_dir / manifest.artifacts.get("graph", "graph.json")
     try:

@@ -38,7 +38,7 @@ def test_analysis_is_measured_verified_and_leaves_sources_untouched(
     r = analyze_sources(data_dir, output_root=tmp_path / "out")
 
     assert tree_digest(data_dir) == before
-    assert r.status == "complete"
+    assert r.status == "partial"  # one file was quarantined
     assert verify_run(r.run_dir).ok
     claims = [f.claim for f in r.findings]
     assert any("has 20 rows and 4 columns" in c for c in claims)

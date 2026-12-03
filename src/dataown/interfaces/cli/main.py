@@ -144,18 +144,26 @@ def analyze(
         "files": len(r.assets),
         "findings": len(r.findings),
         "batches": r.batches,
+        "analyzed": r.analyzed,
         "quarantined": r.quarantined,
+        "quarantine_reasons": r.quarantine_reasons,
         "cache_hits": r.cache_hits,
         "prior_report_root": r.prior_root,
         "model_note": r.model_note,
     }
-    _emit(
-        payload,
-        as_json,
+    human = (
         f"{r.status}: {len(r.findings)} finding(s)\nrun:  {r.run_dir}\nroot: {r.report_root}\n"
-        f"open: {r.run_dir / 'report.html'}" + (f"\nmodel: {r.model_note}" if r.model_note else ""),
+        f"open: {r.run_dir / 'report.html'}" + (f"\nmodel: {r.model_note}" if r.model_note else "")
     )
-    if r.status != "complete":
+    if r.quarantined:
+        human += f"\nquarantined: {len(r.quarantined)} of {len(r.assets)} file(s)"
+        for path in r.quarantined:
+            human += f"\n  - {path}: {r.quarantine_reasons.get(path, 'unknown')}"
+    nothing = r.analyzed == 0
+    if nothing:
+        human += f"\n0 of {len(r.assets)} files could be analyzed"
+    _emit(payload, as_json, human)
+    if r.status == "failed" or nothing:
         raise typer.Exit(code=1)
 
 

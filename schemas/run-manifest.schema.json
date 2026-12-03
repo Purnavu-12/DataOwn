@@ -3,6 +3,7 @@
     "RunStatus": {
       "enum": [
         "complete",
+        "partial",
         "failed"
       ],
       "title": "RunStatus",
@@ -74,7 +75,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "Written last. A run without a ``complete`` manifest is not a committed generation.",
+  "description": "Written last. A run whose status is not ``complete`` or ``partial`` is not a committed\ngeneration.",
   "properties": {
     "artifacts": {
       "additionalProperties": {

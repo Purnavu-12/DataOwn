@@ -30,7 +30,9 @@ open large raw data files yourself when a DataOwn report can answer.
    dataown analyze "<folder>" --output-root "<workspace>" --json
    ```
 
-   Read `status`, `findings`, `quarantined` and `prior_report_root`. A quarantined
+   Read `status`, `findings`, `quarantined` and `prior_report_root`. `status` is
+   `complete`, `partial` (some files were quarantined; read `quarantine_reasons`) or
+   `failed`. `analyzed: 0` means nothing could be read; the CLI exits 1. A quarantined
    file failed safely; say so, do not retry it blindly. Each run also writes
    `report.html`: a single offline file with charts, a lineage graph and a timeline.
    Point the user to it; it names files by alias, so it is safe to share.

@@ -8,7 +8,7 @@ Server: `dataown mcp --root <folder>` over stdio. Every path must resolve inside
 |---|---|---|---|
 | `list_runs(limit, cursor)` | read-only | Committed runs, newest first | Empty list if none |
 | `inspect(path)` | writes report only | Inventory and hash files | Error if outside roots or missing |
-| `analyze(path, fan_in, analyst)` | writes report only | Sandboxed extraction of tables, sheets and documents; batches; findings; report.html | Per-file failures are quarantined, run still completes; an unreachable local model is logged and skipped |
+| `analyze(path, fan_in, analyst)` | writes report only | Sandboxed extraction of tables, sheets and documents; batches; findings; report.html | Per-file failures are quarantined and the run status is `partial` (`complete` only when nothing was quarantined; `analyzed` counts files read); an unreachable local model is logged and skipped |
 | `verify(run_id)` | read-only | Recompute root, re-hash sources, check annex | `ok: false` with problems |
 | `get_report(run_id, offset, max_chars)` | read-only | REPORT.md in chunks of at most 16,000 chars | Error on unknown run |
 | `list_findings(run_id, min_severity, limit, cursor)` | read-only | Findings with evidence ids | Error on unknown run |
