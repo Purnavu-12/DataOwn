@@ -67,6 +67,8 @@ def packets_for(profile: SourceProfile, alias: str, key: str | None = None) -> l
         "columns": len(profile.columns),
         "content": profile.sha256[:16],
     }
+    if profile.header_looks_like_data:
+        table["header_looks_like_data"] = True
     if profile.encoding_inferred:
         table["encoding"] = profile.encoding
     if profile.skipped_rows:

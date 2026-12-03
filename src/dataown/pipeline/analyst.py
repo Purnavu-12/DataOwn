@@ -23,7 +23,7 @@ from dataown.domain.canonical import canonical_json
 from dataown.domain.models import Confidence, Finding
 from dataown.pipeline.packets import Batch
 
-ANALYST = "deterministic-v3"
+ANALYST = "deterministic-v4"
 NULL_RATE_WARN = 0.2
 DOMINANT_SHARE = 0.5
 OUTLIER_SHARE = 0.01
@@ -281,6 +281,16 @@ def analyze_batch(batch: Batch) -> list[Finding]:
                     _finding(
                         f"{cols} hold numbers written with a decimal comma (such as 1,5);"
                         " they were read as numbers.",
+                        Confidence.INFERRED,
+                        1,
+                        p.id,
+                    )
+                )
+            if d.get("header_looks_like_data"):
+                findings.append(
+                    _finding(
+                        f"{d['source']}: the first row looks like data, not headers; columns are"
+                        " named column-1, column-2 and so on.",
                         Confidence.INFERRED,
                         1,
                         p.id,

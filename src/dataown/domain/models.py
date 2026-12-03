@@ -139,6 +139,8 @@ class SourceProfile(_Frozen):
     skipped_rows: int = Field(default=0, ge=0)
     # ';' csv: text columns read as numbers because every value had a decimal comma.
     decimal_comma: tuple[str, ...] = ()
+    # the first row looked like data, so column names were replaced by ``column-N``
+    header_looks_like_data: bool = False
 
 
 class DocumentSection(_Frozen):
