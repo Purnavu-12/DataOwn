@@ -1,0 +1,67 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest
+
+  package:
+    name: wheel and sdist install cleanly
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv build
+      - name: Smoke-test each artifact in a fresh environment
+        shell: bash
+        run: |
+          for artifact in dist/*.whl dist/*.tar.gz; do
+            rm -rf .smoke && uv venv .smoke -q
+            uv pip install -q --python .smoke "$artifact"
+            if [ -d .smoke/Scripts ]; then py=.smoke/Scripts/python; else py=.smoke/bin/python; fi
+            "$py" -m dataown --version
+            "$py" -m dataown inspect README.md --output-root "$RUNNER_TEMP/smoke-out" --json
+          done
+
+  required:
+    name: required
+    if: always()
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          [ "${{ needs.test.result }}" = "success" ] && [ "${{ needs.package.result }}" = "success" ]

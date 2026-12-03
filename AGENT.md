@@ -19,29 +19,29 @@ Build a local-first analysis engine that converts mixed files into deterministic
 9. **No hidden network behavior.** Provider calls and remote access require explicit configuration and auditable metadata.
 10. **No downstream writes in v1.** DataOwn may propose actions but cannot execute production mutations.
 
-## Intended architecture
+## Architecture
 
-Use a Python-first repository with clear runtime boundaries rather than copying Remotion's package count.
+Python-first, with clear runtime boundaries rather than Remotion's package count. Layers marked (planned) do not exist yet; create them when the first slice needs them.
 
 ```text
 src/dataown/
   domain/          # versioned models, graph schema, invariants
   application/     # use cases shared by CLI, API, and MCP
   ingest/          # file discovery and format adapters
-  analytics/       # DuckDB/Polars deterministic facts
-  privacy/         # classification, redaction, prompt policy
-  pipeline/        # packet planning, execution, synthesis, recovery
+  analytics/       # DuckDB/Polars deterministic facts (planned)
+  privacy/         # classification, redaction, prompt policy (planned)
+  pipeline/        # packet planning, execution, synthesis, recovery (planned)
   lineage/         # directed multigraph and root hashing
   reporting/       # findings, charts, Markdown, portable HTML
   storage/         # guarded run store and generation commits
-  providers/       # optional model adapters
+  providers/       # optional model adapters (planned)
   interfaces/
     cli/
-    api/
-    mcp/
-web/               # React/Vite Studio UI
+    api/          # (planned)
+    mcp/          # (planned)
+web/               # React/Vite Studio UI (planned)
 skills/dataown/     # canonical user-facing Agent Skill
-templates/          # small, centrally registered project templates
+templates/          # (planned) small, centrally registered templates
 tests/              # unit, pipeline, schema, CLI, MCP, UI, packaging
 ```
 
@@ -58,6 +58,28 @@ Do not create a package merely to imitate a monorepo. Split code only for a real
 - CLI, API, MCP, and desktop wrappers call the same application services.
 - Optional analysis failures cannot invalidate the canonical deterministic graph.
 
+## Commands
+
+```shell
+uv sync                                   # create .venv from uv.lock
+uv run pytest                             # full test suite
+uv run ruff check . && uv run ruff format --check .
+uv run mypy                               # strict typing for src/dataown
+uv run python scripts/export_schemas.py   # after any change to domain/models.py
+uv run dataown inspect <path> --output-root <dir> --json
+uv run dataown verify <run-dir> --json
+```
+
+CI (`.github/workflows/ci.yml`) runs the same checks on Windows, Linux and
+macOS, then installs the built wheel and sdist into clean environments. A change
+is not done until all of them pass.
+
+Rules that tests enforce:
+
+- layer imports: `tests/test_architecture.py`
+- schema drift: `tests/test_schemas.py`
+- write containment and source immutability: `tests/test_trust_boundary.py`
+- Agent Skill format and documented commands: `tests/test_skill.py`
 ## Repository workflow
 
 Before a substantial change:

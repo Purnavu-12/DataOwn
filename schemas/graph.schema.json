@@ -1,0 +1,122 @@
+{
+  "$defs": {
+    "Confidence": {
+      "description": "How a claim or record was obtained. See AGENT.md invariant 6.",
+      "enum": [
+        "MEASURED",
+        "EXTRACTED",
+        "INFERRED",
+        "AMBIGUOUS",
+        "FAILED"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "EdgeType": {
+      "enum": [
+        "DERIVED_FROM",
+        "FAILED_DURING"
+      ],
+      "title": "EdgeType",
+      "type": "string"
+    },
+    "GraphEdge": {
+      "additionalProperties": false,
+      "description": "A directed edge. ``source`` depends on, or derives from, ``target``.",
+      "properties": {
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/EdgeType"
+        }
+      },
+      "required": [
+        "source",
+        "target",
+        "type"
+      ],
+      "title": "GraphEdge",
+      "type": "object"
+    },
+    "GraphNode": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/NodeType"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "label",
+        "confidence"
+      ],
+      "title": "GraphNode",
+      "type": "object"
+    },
+    "NodeType": {
+      "enum": [
+        "SourceAsset",
+        "Error",
+        "ReportRoot"
+      ],
+      "title": "NodeType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "edges": {
+      "items": {
+        "$ref": "#/$defs/GraphEdge"
+      },
+      "title": "Edges",
+      "type": "array"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/GraphNode"
+      },
+      "title": "Nodes",
+      "type": "array"
+    },
+    "root_id": {
+      "title": "Root Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "nodes",
+    "edges",
+    "root_id"
+  ],
+  "title": "LineageGraph",
+  "type": "object"
+}

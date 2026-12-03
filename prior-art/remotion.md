@@ -3,7 +3,7 @@
 - **Repository:** [remotion-dev/remotion](https://github.com/remotion-dev/remotion)
 - **Inspected revision:** [`a23faf756b3590df3b29873d214965d9dfc11b7f`](https://github.com/remotion-dev/remotion/commit/a23faf756b3590df3b29873d214965d9dfc11b7f)
 - **Reported version during review:** 4.0.548
-- **Review date:** 2026-03-27
+- **Review date:** 2026-12-03
 
 ## Why it matters
 

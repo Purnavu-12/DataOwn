@@ -3,7 +3,7 @@
 - **Repository:** [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify)
 - **Inspected revision:** [`9d5aaf128f36a4b58fdff617434b3fb114dbbd19`](https://github.com/Graphify-Labs/graphify/tree/9d5aaf128f36a4b58fdff617434b3fb114dbbd19)
 - **Inspected branch/version:** `v8`, 0.9.125
-- **Review date:** 2026-03-27
+- **Review date:** 2026-12-03
 
 ## Why it matters
 

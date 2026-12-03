@@ -34,3 +34,6 @@ Thumbs.db
 # Temporary artifacts
 *.tmp
 *.log
+
+# Local packaging smoke tests
+.smoke/

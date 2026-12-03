@@ -1,56 +1,45 @@
 # Current Project State
 
-- **Updated:** 2026-03-27
-- **Phase:** Repository knowledge and architecture template
+- **Updated:** 2026-12-03
+- **Phase:** Slice 1 (trust boundary) complete; slice 2 (deterministic profiling) next
 - **Workspace:** `d:\DataOwn`
 
 ## Product direction
 
-DataOwn is a local-first mixed-data analysis tool with deterministic facts, privacy-controlled model interpretation, hierarchical synthesis, charts, an execution timeline, and a Git-like lineage graph. It is accessible through CLI, local Studio, MCP, Agent Skill, portable HTML, and later an optional desktop shell.
+DataOwn is a local-first mixed-data analysis tool with deterministic facts, privacy-controlled model interpretation, hierarchical synthesis, charts, an execution timeline, and a Git-like lineage graph. It is used through the CLI, an Agent Skill, MCP, a local Studio, a portable HTML report and, later, a desktop shell.
 
-## Confirmed constraints
+## What works
 
-- Initial release is strict report-only.
-- Every run uses a unique `Report-DataOwn/<timestamp>-<run-id>/` directory.
-- Inputs are never modified.
-- Batch fan-in is 5 or 10 evidence nodes, subject to token limits.
-- Large structured files are summarized deterministically before LLM processing.
-- Portable reports are sanitized; exact raw evidence is revealed only locally and explicitly.
+- `dataown inspect <path> [--output-root DIR] [--json]` inventories files read-only and commits `Report-DataOwn/<ts>-<id>/` with `graph.json`, `REPORT.md`, `events.jsonl` and `run-manifest.json` (written last).
+- `dataown verify <run> [--json]` recomputes the report root and re-hashes sources; exit 1 on any mismatch.
+- Exported JSON Schemas in `schemas/` with a drift test.
+- Canonical Agent Skill in `skills/dataown/SKILL.md`, validated by tests.
+- 50 tests, ruff, mypy strict. CI on Windows, Linux and macOS, plus clean wheel and sdist installs.
 
-## Completed in this phase
+## Validation evidence (2026-12-03, Windows, Python 3.12)
 
-- Researched Remotion at commit `a23faf756b3590df3b29873d214965d9dfc11b7f`.
-- Researched Graphify at commit `9d5aaf128f36a4b58fdff617434b3fb114dbbd19`.
-- Recorded detailed reviews in `prior-art/`.
-- Accepted the initial repository template in `design-notes/0001-repository-template.md`.
-- Added stable agent, local override, identity, user preference, math, and memory conventions.
-- Added a license-decision gate before publication.
+- `uv run pytest`: 50 passed, 1 skipped (symlink creation needs privileges locally; runs in CI).
+- Disabling the containment guard fails 7 tests (mutation check).
+- Built wheel and sdist both install into fresh venvs and run `inspect` and `verify`.
+- CI has not run on GitHub yet: the workflow is committed but untested there.
 
 ## Key decisions
 
-- Use one Python package and one React/Vite workspace initially.
-- Keep domain and application services independent of CLI, FastAPI, MCP, and UI.
-- Use versioned external schemas and a directed multigraph.
-- Commit graph, report model, manifest, and event checkpoint as one generation.
-- Keep a canonical progressive Agent Skill; do not silently install packages from it.
-- Study Remotion's patterns without copying its custom-licensed implementation or UI.
+- See `design-notes/0002-run-generation.md` (layout, write ownership, manifest-last commit).
+- See `math/report-root.md` (reproducible, tamper-evident root).
+- See `design-notes/0003-project-review.md` (findings, open decisions, revised roadmap). MCP moved up to slice 3.
 
-## Open decisions
+## Open decisions (owner)
 
-- Root project license
-- Exact PDF and DOCX parser libraries
-- Initial optional model-provider adapters
-- Schema generation tool between Python and TypeScript
-- Whether desktop packaging belongs in the first public release or the next milestone
+- Root license (recommendation: Apache-2.0)
+- PDF/DOCX parser libraries (recommendation: pypdf, python-docx)
+- First model provider (recommendation: fake provider plus Ollama)
 
-## Next implementation action
+## Next action
 
-Begin the first vertical slice from `prior-art/synthesis.md`:
+Slice 2, deterministic profiling:
 
-1. Scaffold Python packaging and typed domain contracts.
-2. Add `dataown inspect <path>`.
-3. Implement guarded run-directory creation and source hashing.
-4. Persist manifest, event log, deterministic source graph, and Markdown summary as one generation.
-5. Add verification tests proving source immutability, path containment, and root integrity.
-
-Do not start LLM integration or the Studio before this trust-boundary slice works end to end.
+1. Add `duckdb` as a dependency and `src/dataown/analytics/`.
+2. Write the first test: profiling a CSV fixture yields MEASURED column-profile nodes whose row and null counts match a hand-computed reference.
+3. Put the DuckDB spill directory inside the run directory and set a memory limit.
+4. Link profile nodes to their `SourceAsset` with `DERIVED_FROM` edges so the root covers them.

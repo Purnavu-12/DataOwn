@@ -1,0 +1,30 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "at": {
+      "title": "At",
+      "type": "string"
+    },
+    "data": {
+      "additionalProperties": true,
+      "title": "Data",
+      "type": "object"
+    },
+    "seq": {
+      "minimum": 0,
+      "title": "Seq",
+      "type": "integer"
+    },
+    "type": {
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "seq",
+    "at",
+    "type"
+  ],
+  "title": "RunEvent",
+  "type": "object"
+}
