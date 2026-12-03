@@ -19,7 +19,7 @@
 
 ## Validation evidence (2026-12-03, Windows, Python 3.11 venv)
 
-- `uv run pytest`: 236 passed, 1 skipped (symlink test needs privileges locally).
+- `uv run pytest`: 242 passed, 1 skipped (symlink test needs privileges locally).
 - ruff and mypy strict clean on 50 source files.
 - Real browser (`scripts/check_report_browser.py`, Edge, network blocked): no console errors
   in light or dark, a finding lights 3 ancestor nodes, frame 1 hides 18 later nodes, no
@@ -45,15 +45,18 @@
 - Copyright holder name in `NOTICE`.
 - Studio next step: editing (tags, notes on findings) and live progress, or multi-user sharing?
 
-## Studio validation (2026-12-03)
+## Studio validation (2026-12-03, editor redesign)
 
-- `scripts/check_studio_browser.py` (Edge): PASS, no console errors, finding trace lit 3 nodes, scrub to
-  frame 6 hid 10 later nodes, 12 charts, report framed with `sandbox="allow-scripts"`, verify chip "verified",
-  share view aliases names, overflow 0 px at 1440 and 900.
-- Strict page CSP caught inline `style=""` in my first draft; fixed with the CSSOM and classes.
-- Geometry audit found the canvas running 34 px under the timeline at 900 px; fixed with flex layout.
-- Installed wheel ships the dashboard files; a separate `dataown studio` process answers 401 without the
-  token and serves runs with it.
+- Redesigned after the owner's reference screenshot: icon strip, searchable library, card canvas
+  with ports, details tabs (Overview, Lineage, Notes), floating Validate/Export and bottom bar,
+  run-log drawer with the frame timeline. Notes are appended to the annex; root unchanged.
+- `scripts/check_studio_browser.py` (Edge): PASS on 38 checks with no console errors. It covers
+  cards, edges, selection, rests-on and used-by, notes round trip, findings filter, search, zoom
+  menu, fit, lock, timeline scrub, keyboard and play, data charts, sandboxed report, validate,
+  REPORT.md download, share view, history, runs, dark theme, help, and no overflow at
+  1440/1180/960 px.
+- Screenshots were read and fixed: unreadable 45% first zoom, wrong set-aside card text,
+  `4.825e+04` axes, and the toolbar moved by `scrollIntoView`.
 
 ## Next action
 

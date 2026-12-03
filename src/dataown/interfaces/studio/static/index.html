@@ -9,54 +9,121 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<div id="app" class="studio" data-ready="0">
-  <header class="topbar" id="topbar">
-    <div class="brand"><span class="mark" aria-hidden="true"></span><b>DataOwn</b><span>Studio</span></div>
-    <div class="crumb" id="crumb"></div>
-    <div class="spacer"></div>
-    <label class="switch" title="Replace file names with aliases, as in report.html">
-      <input type="checkbox" id="share"><span>Share view</span>
-    </label>
-    <button id="btn-verify" type="button" class="ghost">Verify</button>
-    <span id="verify-chip" class="chip" hidden></span>
-    <button id="btn-new" type="button" class="primary">New analysis</button>
+<div id="app" class="app" data-ready="0">
+
+  <header class="top" id="topbar">
+    <div class="top-l">
+      <span class="logo" aria-hidden="true"></span>
+      <b class="brand">DataOwn</b>
+    </div>
+    <nav class="crumbs" aria-label="Location">
+      <span id="crumb-root" class="crumb-root">Workspace</span>
+      <span class="sep" aria-hidden="true">/</span>
+      <button type="button" id="crumb-run" class="crumb-run" aria-label="Choose a run"></button>
+    </nav>
+    <div class="top-r">
+      <span class="counter" id="count-findings" title="Findings"></span>
+      <span class="counter warn" id="count-warn" title="Warnings"></span>
+      <button type="button" class="icon-btn" id="btn-share" aria-pressed="false" title="Share view: show aliases instead of file names"></button>
+      <button type="button" class="icon-btn" id="btn-theme" title="Toggle light and dark"></button>
+      <button type="button" class="icon-btn" id="btn-help" title="Keyboard shortcuts (?)"></button>
+    </div>
   </header>
 
-  <aside class="rail" id="rail" aria-label="Runs and sources">
-    <section><h2>Runs</h2><ul id="runs" class="list"></ul></section>
-    <section><h2>Sources</h2><ul id="sources" class="list"></ul></section>
+  <nav class="strip" id="strip" aria-label="Panels">
+    <button type="button" data-left="graph" title="Lineage"></button>
+    <button type="button" data-left="findings" title="Findings"></button>
+    <button type="button" data-left="sources" title="Sources"></button>
+    <button type="button" data-left="runs" title="Runs"></button>
+    <span class="strip-sep"></span>
+    <button type="button" data-center="canvas" title="Canvas (1)"></button>
+    <button type="button" data-center="data" title="Data (2)"></button>
+    <button type="button" data-center="report" title="Report (3)"></button>
+  </nav>
+
+  <aside class="left" id="left" aria-label="Library">
+    <div class="search">
+      <span class="search-i" id="search-icon"></span>
+      <input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search">
+      <kbd>/</kbd>
+    </div>
+    <div class="left-h"><h2 id="left-title">Lineage</h2><span id="left-tools"></span></div>
+    <div class="left-body" id="left-body"></div>
+    <button type="button" class="left-foot" id="btn-new"></button>
   </aside>
 
-  <main class="stage" id="stage">
-    <nav class="tabs" role="tablist" aria-label="Views" id="tabs">
-      <button role="tab" data-tab="lineage" aria-selected="true">Lineage</button>
-      <button role="tab" data-tab="findings" aria-selected="false">Findings</button>
-      <button role="tab" data-tab="tables" aria-selected="false">Tables &amp; documents</button>
-      <button role="tab" data-tab="report" aria-selected="false">Report</button>
-    </nav>
-    <div id="view" class="view" tabindex="-1"></div>
+  <main class="main" id="main">
+    <div class="viewport" id="viewport" tabindex="-1" aria-label="Lineage canvas">
+      <div class="world" id="world"></div>
+    </div>
+    <div class="dataview" id="dataview" hidden></div>
+    <div class="reportview" id="reportview" hidden></div>
+
+    <div class="tb tb-top">
+      <div class="seg" role="group" aria-label="View" id="seg"></div>
+      <button type="button" class="btn" id="btn-validate"></button>
+      <div class="pop-wrap">
+        <button type="button" class="btn dark" id="btn-export" aria-haspopup="menu" aria-expanded="false"></button>
+        <div class="pop menu" id="pop-export" role="menu" hidden></div>
+      </div>
+    </div>
+    <div class="tb tb-sel" id="seltool" hidden></div>
+
+    <section class="drawer" id="drawer" aria-label="Run log and timeline" hidden></section>
+
+    <div class="tb tb-bottom" id="bottombar">
+      <div class="grp"><button type="button" class="btn" id="btn-logs" aria-pressed="false"></button></div>
+      <div class="grp"><button type="button" class="icon-btn" id="btn-back" title="Previous selection ([)"></button>
+        <button type="button" class="icon-btn" id="btn-fwd" title="Next selection (])"></button></div>
+      <div class="grp"><button type="button" class="btn" id="btn-findings"></button></div>
+      <div class="grp canvas-only"><button type="button" class="btn" id="btn-fit" title="Fit to screen (F)">Overview</button>
+        <button type="button" class="icon-btn" id="btn-lock" aria-pressed="false" title="Lock canvas"></button></div>
+      <div class="grp pop-wrap canvas-only"><button type="button" class="btn" id="btn-zoom" aria-haspopup="menu" aria-expanded="false"></button>
+        <div class="pop menu up" id="pop-zoom" role="menu" hidden></div></div>
+      <div class="grp"><button type="button" class="icon-btn" id="btn-help2" title="Keyboard shortcuts (?)"></button></div>
+    </div>
   </main>
 
-  <aside class="inspector" id="inspector" aria-label="Inspector"></aside>
-
-  <section class="timeline" id="timeline" aria-label="Execution timeline"></section>
+  <aside class="right" id="right" aria-label="Details">
+    <div class="right-h"><h2>Details</h2><button type="button" class="icon-btn" id="btn-close-right" title="Close details"></button></div>
+    <div class="right-body" id="right-body"></div>
+  </aside>
 </div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
 
 <dialog id="dlg-new">
   <form method="dialog" id="form-new">
     <h3>New analysis</h3>
     <p class="hint">A file or folder inside the folders this Studio was started with. DataOwn reads it
-    read-only and writes a new run beside your other reports.</p>
+    read-only and adds a new run beside your other reports.</p>
     <label>Path <input id="new-path" autocomplete="off" spellcheck="false" placeholder="e.g. demo-data"></label>
     <label>Evidence packets per batch
       <select id="new-fan"><option value="5">5</option><option value="10">10</option></select></label>
     <pre id="new-log" class="log" hidden></pre>
     <div class="actions">
-      <button type="button" id="new-cancel" class="ghost">Close</button>
-      <button type="submit" id="new-go" class="primary">Analyze</button>
+      <button type="button" id="new-cancel" class="btn">Close</button>
+      <button type="submit" id="new-go" class="btn dark">Analyze</button>
     </div>
   </form>
 </dialog>
+
+<dialog id="dlg-help">
+  <h3>Keyboard shortcuts</h3>
+  <dl class="keys">
+    <dt><kbd>/</kbd></dt><dd>Search</dd>
+    <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Canvas, Data, Report</dd>
+    <dt><kbd>F</kbd></dt><dd>Fit the graph to the screen</dd>
+    <dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dt><dd>Zoom in, out, 100%</dd>
+    <dt><kbd>Ctrl</kbd> + wheel</dt><dd>Zoom at the pointer (wheel or drag pans)</dd>
+    <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous and next selection</dd>
+    <dt><kbd>L</kbd></dt><dd>Open or close the run log</dd>
+    <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>Space</kbd></dt><dd>Step and play the log (when open)</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Clear the selection</dd>
+  </dl>
+  <form method="dialog" class="actions"><button class="btn dark">Close</button></form>
+</dialog>
+
 <script src="/static/app.js"></script>
 </body>
 </html>

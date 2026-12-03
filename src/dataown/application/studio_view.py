@@ -1,6 +1,6 @@
 """View model for the Studio: everything one screen needs from a committed run.
 
-The browser only renders this. Layout, stage mapping, charts and aliases are
+The browser only renders this. Cards, stages, charts, aliases and notes are
 computed here so they are tested in Python and the JavaScript stays small.
 """
 
@@ -13,6 +13,7 @@ from typing import Any
 from dataown.domain.canonical import MANIFEST_NAME
 from dataown.domain.models import (
     DocumentProfile,
+    EdgeType,
     LineageGraph,
     NodeType,
     RunManifest,
@@ -55,6 +56,16 @@ _LANE_OF = {
 }
 MAX_PER_COLUMN = 80
 MAX_FRAMES = 2000
+MAX_NOTE_CHARS = 2000
+
+
+def human_bytes(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{n} B"
 
 
 def _scalars(attrs: dict[str, Any]) -> dict[str, Any]:
@@ -96,13 +107,28 @@ def _event_view(ev: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _annex_events(run_dir: Path, base_seq: int, first_at: str | None) -> list[dict[str, Any]]:
+def _annex(run_dir: Path) -> list[dict[str, Any]]:
+    return Annex(run_dir).entries()
+
+
+def _annex_events(
+    entries: list[dict[str, Any]], base_seq: int, first_at: str | None
+) -> list[dict[str, Any]]:
     out = []
-    for i, e in enumerate(Annex(run_dir).entries()):
+    for i, e in enumerate(entries):
         data = e.get("data") or {}
         keep = {
             k: data[k]
-            for k in ("id", "kind", "proposal_id", "batch_id", "analyst", "decided_by", "reason")
+            for k in (
+                "id",
+                "kind",
+                "proposal_id",
+                "batch_id",
+                "analyst",
+                "decided_by",
+                "reason",
+                "target",
+            )
             if k in data
         }
         out.append(
@@ -119,43 +145,130 @@ def _annex_events(run_dir: Path, base_seq: int, first_at: str | None) -> list[di
     return out
 
 
-def _node_view(n: Any) -> dict[str, Any]:
+def _card(n: Any, packets: int, batch_no: int) -> dict[str, Any]:
+    """What a canvas card shows. Titles with a file path are relabelled by the browser."""
+    a = n.attributes
+    t = n.type
+    if t is NodeType.SOURCE_ASSET:
+        kind = str(a.get("kind", ""))
+        icon = {"structured": "table", "document": "doc"}.get(kind, "file")
+        size = human_bytes(int(a.get("size_bytes", 0) or 0))
+        return {
+            "kicker": f"Source · {a.get('format', '')}",
+            "icon": icon,
+            "title": a.get("path"),
+            "desc": f"{kind.capitalize()} file, read-only, hashed with SHA-256.",
+            "meta": [str(a.get("format", "")), size],
+        }
+    if t is NodeType.ERROR:
+        reason = str(a.get("reason") or a.get("error") or "could not be read")
+        return {
+            "kicker": "Set aside",
+            "icon": "alert",
+            "title": n.label.split(": ", 1)[-1],
+            "desc": reason[:160],
+            "meta": [str(a.get("stage", "discover")), "FAILED"],
+        }
+    if t is NodeType.PROFILE:
+        if "sections" in a:
+            pages = a.get("pages")
+            return {
+                "kicker": "Document",
+                "icon": "doc",
+                "title": a.get("path"),
+                "desc": f"{int(a.get('words', 0)):,} words in {len(a.get('sections') or [])}"
+                " sections, excerpts redacted.",
+                "meta": [str(a.get("format", "")), f"{pages} pages" if pages else "EXTRACTED"],
+            }
+        cols = a.get("columns") or []
+        sensitive = sum(1 for c in cols if c.get("sensitive"))
+        extra = f", {sensitive} withheld" if sensitive else ""
+        return {
+            "kicker": "Table" + (" · sheet" if a.get("sheet") else ""),
+            "icon": "db",
+            "title": a.get("path"),
+            "sheet": a.get("sheet"),
+            "desc": f"{int(a.get('row_count', 0)):,} rows × {len(cols)} columns{extra}.",  # noqa: RUF001 - deliberate times sign
+            "meta": [str(a.get("format", "")), "MEASURED"],
+        }
+    if t is NodeType.BATCH_ANALYSIS:
+        found = a.get("findings") or []
+        serious = sum(1 for f in found if int(f.get("severity", 0)) >= 2)
+        return {
+            "kicker": "Batch",
+            "icon": "layers",
+            "title": f"Batch {batch_no}",
+            "desc": f"{packets} evidence packet(s) analyzed, {len(found)} finding(s).",
+            "meta": [str(a.get("analyst", "")), f"{serious} warning(s)"],
+        }
+    if t is NodeType.SYNTHESIS:
+        totals = a.get("totals") or {}
+        inputs = len(a.get("parent_root_ids") or [])
+        return {
+            "kicker": "Synthesis",
+            "icon": "merge",
+            "title": n.label,
+            "desc": f"Merged {inputs} inputs: {int(totals.get('findings', 0)):,} findings,"
+            f" {int(totals.get('rows', 0)):,} rows; totals recomputed.",
+            "meta": ["verified", f"{inputs} inputs"],
+        }
+    if t is NodeType.REPORT_ROOT:
+        return {
+            "kicker": "Report root",
+            "icon": "flag",
+            "title": "Analysis report",
+            "desc": f"{int(a.get('findings', 0) or 0):,} findings over"
+            f" {int(a.get('rows', 0) or 0):,} rows; {int(a.get('quarantined', 0) or 0)}"
+            " set aside.",
+            "meta": [n.id.removeprefix("root:")[:10], "MEASURED"],
+        }
+    return {
+        "kicker": "Previous report",
+        "icon": "clock",
+        "title": str(a.get("run_id", "")),
+        "desc": "An earlier run on the same folder, cited by this report.",
+        "meta": [str(a.get("report_root", ""))[:10], "PRIOR"],
+    }
+
+
+def _node_view(n: Any, packets: int, batch_no: int) -> dict[str, Any]:
     attrs = n.attributes
     src: str | None = None
-    label = n.label
     if n.type in (NodeType.SOURCE_ASSET, NodeType.PROFILE):
         src = attrs.get("path")
     if n.type is NodeType.ERROR:
         src = attrs.get("path") or n.label.split(": ", 1)[-1]
-    if n.type is NodeType.PROFILE:
-        label = n.label.replace("Profile of ", "").replace("Document structure of ", "")
-    findings: int | None = None
-    if n.type is NodeType.BATCH_ANALYSIS:
-        findings = len(attrs.get("findings") or [])
-        label = f"Batch · {findings} finding(s)"
-    if n.type is NodeType.SYNTHESIS:
-        label = n.label.replace("level ", "L")
+    findings = len(attrs.get("findings") or []) if n.type is NodeType.BATCH_ANALYSIS else None
     return {
         "id": n.id,
-        "label": label,
+        "label": n.label,
         "type": n.type.value,
         "stage": STAGE[n.type],
         "src": src,
         "confidence": n.confidence.value,
         "findings": findings,
+        "card": _card(n, packets, batch_no),
         "info": _scalars(attrs),
     }
 
 
 def _graph_view(graph: LineageGraph) -> dict[str, Any]:
+    aside = {
+        n.label.split(": ", 1)[-1]
+        for n in graph.nodes
+        if n.type is NodeType.ERROR and n.id.startswith("err:q-")
+    }
     packets = {n.id for n in graph.nodes if n.type is NodeType.EVIDENCE_PACKET}
     fact_of = {e.source: e.target for e in graph.edges if e.source in packets}
     by_id = {n.id: n for n in graph.nodes}
+    packet_count: dict[str, int] = {}
     edges: set[tuple[str, str]] = set()
     for e in graph.edges:
         s, t = e.source, e.target
         if s in packets:
             continue
+        if t in packets and e.type is EdgeType.SUMMARIZES:
+            packet_count[s] = packet_count.get(s, 0) + 1
         t = fact_of.get(t, t) if t in packets else t
         if s in by_id and t in by_id and t not in packets:
             edges.add((s, t))
@@ -163,13 +276,14 @@ def _graph_view(graph: LineageGraph) -> dict[str, Any]:
     for title, types in COLUMNS:
         ids = sorted(n.id for n in graph.nodes if n.type in types)
         shown = ids[:MAX_PER_COLUMN]
-        columns.append(
-            {
-                "title": title,
-                "hidden": len(ids) - len(shown),
-                "nodes": [_node_view(by_id[i]) for i in shown],
-            }
-        )
+        nodes = [_node_view(by_id[i], packet_count.get(i, 0), k + 1) for k, i in enumerate(shown)]
+        for nv in nodes:
+            if nv["type"] == "SourceAsset" and nv["src"] in aside:
+                nv["card"]["desc"] = (
+                    "Read and hashed, but extraction failed; see its set-aside card."
+                )
+                nv["card"]["meta"][1] = "SET ASIDE"
+        columns.append({"title": title, "hidden": len(ids) - len(shown), "nodes": nodes})
     visible = {n["id"] for c in columns for n in c["nodes"]}
     return {
         "columns": columns,
@@ -192,8 +306,19 @@ def build_run_view(run_dir: Path) -> dict[str, Any]:
         for line in (run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
         if line
     ][:MAX_FRAMES]
+    annex = _annex(run_dir)
     events = [_event_view(e) for e in raw]
-    events += _annex_events(run_dir, len(events), events[-1]["at"] if events else None)
+    events += _annex_events(annex, len(events), events[-1]["at"] if events else None)
+    notes = [
+        {
+            "seq": e["seq"],
+            "at": e["at"],
+            "target": e["data"].get("target"),
+            "text": e["data"].get("text", ""),
+        }
+        for e in annex
+        if e.get("type") == "note"
+    ]
 
     holders: dict[str, list[str]] = {}
     for n in graph.nodes:
@@ -213,6 +338,7 @@ def build_run_view(run_dir: Path) -> dict[str, Any]:
             chart = chart_for_document(doc)
             documents.append(
                 {
+                    "node": n.id,
                     "path": doc.path,
                     "format": doc.format,
                     "pages": doc.pages,
@@ -228,6 +354,7 @@ def build_run_view(run_dir: Path) -> dict[str, Any]:
             paths.add(t.path)
             tables.append(
                 {
+                    "node": n.id,
                     "path": t.path,
                     "sheet": t.sheet,
                     "format": t.format,
@@ -242,10 +369,15 @@ def build_run_view(run_dir: Path) -> dict[str, Any]:
     tables.sort(key=lambda t: (t["path"], t["sheet"] or ""))
     documents.sort(key=lambda d: d["path"])
     aliases = {p: alias_for(i) for i, p in enumerate(sorted(paths))}
+    extra = len(aliases)
+    for a in sorted(manifest.sources, key=lambda s: s.path):
+        if a.path not in aliases:
+            extra += 1
+            aliases[a.path] = f"source-{extra}"
     root_attrs = next((n.attributes for n in graph.nodes if n.id == graph.root_id), {})
     sensitive_names = {a.path: r for a in manifest.sources if (r := path_reason(a.path))}
     quarantined = [
-        {"path": n.label.split(": ", 1)[-1], "reason": n.attributes.get("reason", "")}
+        {"path": n.label.split(": ", 1)[-1], "reason": n.attributes.get("reason", ""), "node": n.id}
         for n in graph.nodes
         if n.type is NodeType.ERROR
     ]
@@ -257,6 +389,7 @@ def build_run_view(run_dir: Path) -> dict[str, Any]:
             "created_at": manifest.created_at,
             "report_root": manifest.report_root,
             "source_root": manifest.source_root,
+            "source_name": Path(manifest.source_root).name,
             "sources_unchanged": manifest.sources_unchanged,
             "has_report_html": (run_dir / "report.html").is_file(),
             "producer": manifest.producer,
@@ -279,25 +412,58 @@ def build_run_view(run_dir: Path) -> dict[str, Any]:
         "aliases": aliases,
         "sensitive_names": sensitive_names,
         "quarantined": quarantined,
+        "notes": notes,
         "sources": [
-            {"path": a.path, "kind": a.kind.value, "format": a.format, "bytes": a.size_bytes}
+            {
+                "path": a.path,
+                "kind": a.kind.value,
+                "format": a.format,
+                "bytes": a.size_bytes,
+                "size": human_bytes(a.size_bytes),
+                "error": a.error,
+            }
             for a in manifest.sources
         ],
     }
+
+
+def note_targets(run_dir: Path) -> set[str]:
+    """Ids a note may be attached to: graph nodes, findings, and the run itself."""
+    graph = LineageGraph.model_validate_json((run_dir / "graph.json").read_bytes())
+    findings_path = run_dir / "findings.json"
+    findings = (
+        json.loads(findings_path.read_text(encoding="utf-8")) if findings_path.is_file() else []
+    )
+    return {n.id for n in graph.nodes} | {str(f["id"]) for f in findings} | {"run"}
+
+
+def add_note(run_dir: Path, target: str, text: str) -> dict[str, Any]:
+    """Append a note to the run annex. Committed artifacts and the report root never change."""
+    clean = "".join(ch for ch in text if ch in "\n\t" or ch.isprintable()).strip()
+    if not clean:
+        raise ValueError("note text is empty")
+    if len(clean) > MAX_NOTE_CHARS:
+        raise ValueError(f"note is longer than {MAX_NOTE_CHARS} characters")
+    if target not in note_targets(run_dir):
+        raise ValueError("unknown note target")
+    record = Annex(run_dir).append("note", {"target": target, "text": clean, "by": "studio"})
+    return {"seq": record["seq"], "at": record["at"], "target": target, "text": clean}
 
 
 def summarize_run(run_dir: Path) -> dict[str, Any]:
     """One line per run for the run list. Cheap: reads the manifest and findings only."""
     manifest = RunManifest.model_validate_json((run_dir / MANIFEST_NAME).read_bytes())
     findings_path = run_dir / "findings.json"
-    n = len(json.loads(findings_path.read_text(encoding="utf-8"))) if findings_path.is_file() else 0
+    found = json.loads(findings_path.read_text(encoding="utf-8")) if findings_path.is_file() else []
     return {
         "run_id": manifest.run_id,
         "command": manifest.command,
         "status": manifest.status.value,
         "created_at": manifest.created_at,
         "files": len(manifest.sources),
-        "findings": n,
+        "findings": len(found),
+        "warnings": sum(1 for f in found if f["severity"] >= 2),
+        "source_name": Path(manifest.source_root).name,
         "report_root": manifest.report_root,
         "has_report_html": (run_dir / "report.html").is_file(),
     }

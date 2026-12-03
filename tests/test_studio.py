@@ -268,3 +268,79 @@ def test_only_one_analysis_runs_at_a_time(workspace: Path) -> None:
             time.sleep(0.1)
     finally:
         server.server_close()
+
+
+def test_every_node_has_a_card(studio: Client, run_id: str) -> None:
+    view = studio.json("GET", f"/api/runs/{run_id}")[1]
+
+    nodes = [n for col in view["graph"]["columns"] for n in col["nodes"]]
+    assert nodes
+    for n in nodes:
+        card = n["card"]
+        assert card["kicker"] and card["icon"] and card["desc"] and len(card["meta"]) == 2
+    kickers = {n["card"]["kicker"] for n in nodes}
+    assert {"Report root", "Batch", "Table", "Document"} <= kickers
+    table = next(n for n in nodes if n["card"]["kicker"] == "Table")
+    assert table["card"]["desc"].startswith("60 rows")
+    assert "withheld" in table["card"]["desc"]  # the email column
+
+
+def test_notes_are_saved_in_the_annex_and_leave_the_report_intact(
+    studio: Client, run_id: str
+) -> None:
+    view = studio.json("GET", f"/api/runs/{run_id}")[1]
+    finding = view["findings"][0]["id"]
+
+    status, note = studio.json(
+        "POST",
+        f"/api/runs/{run_id}/notes",
+        {"target": finding, "text": "Checked with finance.\x07"},
+    )
+
+    assert status == 201 and note["text"] == "Checked with finance."
+    after = studio.json("GET", f"/api/runs/{run_id}")[1]
+    assert [n["text"] for n in after["notes"] if n["target"] == finding] == [
+        "Checked with finance."
+    ]
+    assert any(e["type"] == "annex.note" for e in after["events"])
+    assert studio.json("POST", f"/api/runs/{run_id}/verify", {})[1]["ok"] is True
+
+
+def test_bad_notes_are_refused(studio: Client, run_id: str) -> None:
+    path = f"/api/runs/{run_id}/notes"
+    assert studio.json("POST", path, {"target": "nope", "text": "x"})[0] == 400
+    assert studio.json("POST", path, {"target": "run", "text": "   "})[0] == 400
+    assert studio.json("POST", path, {"target": "run", "text": "x" * 2001})[0] == 400
+    assert studio.json("POST", path, {"target": "run"})[0] == 400
+    foreign = studio.req(
+        "POST", path, {"target": "run", "text": "hi"}, headers={"Origin": "http://evil.example.com"}
+    )
+    assert foreign[0] == 403
+
+
+def test_artifacts_download_from_an_allowlist_only(studio: Client, run_id: str) -> None:
+    status, headers, body = studio.req("GET", f"/runs/{run_id}/files/REPORT.md")
+    assert status == 200 and body.startswith(b"# DataOwn analysis report")
+    assert headers["content-disposition"].startswith("attachment;")
+
+    for name in ("graph.json", "findings.json", "events.jsonl", "run-manifest.json"):
+        assert studio.req("GET", f"/runs/{run_id}/files/{name}")[0] == 200
+    for bad in ("report.html", "..", "annex", "batches", "sandbox", "x.json"):
+        assert studio.req("GET", f"/runs/{run_id}/files/{bad}")[0] in (400, 404), bad
+    assert studio.req("GET", f"/runs/{run_id}/files/REPORT.md", cookie=False)[0] == 401
+
+
+def test_a_set_aside_file_says_so_on_its_source_card(workspace: Path) -> None:
+    (workspace / "data" / "bad.parquet").write_bytes(b"not parquet")
+    run = analyze_sources(workspace / "data", output_root=workspace)
+
+    nodes = [n for c in build_run_view(run.run_dir)["graph"]["columns"] for n in c["nodes"]]
+
+    src = next(n for n in nodes if n["type"] == "SourceAsset" and n["src"] == "bad.parquet")
+    assert src["card"]["meta"][1] == "SET ASIDE"
+
+
+def test_chart_axes_use_readable_numbers() -> None:
+    from dataown.reporting.charts import _num
+
+    assert [_num(48250), _num(1_234_567), _num(18.07), _num(0)] == ["48,250", "1.23M", "18.07", "0"]

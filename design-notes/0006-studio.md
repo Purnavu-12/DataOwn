@@ -70,3 +70,41 @@ the CSSOM, which the policy allows.
   horizontal overflow at 1440 and 900 px. CI runs it.
 - A geometry audit at 1440, 1100 and 900 px found one real flaw (the canvas ran under the
   timeline when the banner wrapped), fixed with a flex layout.
+
+## Update 2026-12-03: editor redesign
+
+The owner supplied a reference screenshot of an architecture-diagram editor. The Studio
+now follows its layout, with DataOwn's content:
+
+| Reference | Studio |
+|---|---|
+| Icon strip | Lineage, Findings, Sources, Runs; Canvas, Data, Report |
+| Searchable component library with groups | Searchable library: lineage stages, findings (severity filter), sources by kind, runs (`/` focuses search) |
+| Dotted canvas, cards with ports | One card per node: kicker, title, description, footer meta, ports, arrowed edges. Pan by dragging or the wheel, zoom with Ctrl+wheel or the zoom menu |
+| Validate, Export | Validate runs `verify`; Export opens `report.html` or downloads allowlisted artifacts |
+| "1 selected" toolbar | Center, copy id, raw JSON, clear |
+| Component details with tabs | Details: Overview (fields, columns, charts), Lineage (rests on, used by, findings), Notes |
+| Bottom bar: logs, undo/redo, findings, overview, lock, zoom, help | Run log drawer with the frame timeline, selection history, findings count, fit, lock, zoom, shortcuts |
+
+Selecting a node lights what it rests on (solid) and what was built from it (dashed).
+Light and dark themes follow the system and can be toggled.
+
+**Notes** are the Studio's only write. They are appended to the run's hash-chained annex
+(`application/studio_view.add_note`): text cleaned and capped at 2,000 characters, the
+target must be a node, a finding or the run. Committed artifacts and the report root never
+change, and `verify` still passes (tested).
+
+**Downloads** come from an allowlist: `REPORT.md`, `graph.json`, `findings.json`,
+`events.jsonl`, `run-manifest.json`. They are served as attachments and need the token.
+
+Problems found by looking at screenshots, and fixed:
+
+- At the first fit the whole graph was 45%, so the cards were unreadable. The first view now
+  uses a readable 85% from the left edge when fitting would shrink the cards below 72%.
+- A file set aside during extraction still said "read-only, hashed" on its source card.
+  The card now says extraction failed (tested).
+- Chart axes printed `4.825e+04`. They now print `48,250` and `1.23M` (tested).
+- The Data view's selection used `scrollIntoView`, which also scrolled the canvas container.
+  It now scrolls only its own panel.
+- Fit and zoom controls showed in the Data and Report views, where they do nothing; hidden there.
+- Toasts stacked without limit; at most three now.

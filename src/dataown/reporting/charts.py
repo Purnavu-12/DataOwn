@@ -47,11 +47,18 @@ class Chart:
 
 
 def _num(x: float) -> str:
+    """Axis numbers people read: 48,250 and 1.2M, not 4.825e+04."""
     if x == 0:
         return "0"
-    if abs(x) >= 1e6 or abs(x) < 1e-3:
-        return f"{x:.3g}"
-    return f"{x:,.4g}"
+    if abs(x) >= 1e9:
+        return f"{x / 1e9:.3g}B"
+    if abs(x) >= 1e6:
+        return f"{x / 1e6:.3g}M"
+    if abs(x) >= 1000:
+        return f"{x:,.0f}"
+    if abs(x) < 1e-3:
+        return f"{x:.2e}"
+    return f"{x:.4g}"
 
 
 def _svg(title: str, desc: str, body: str) -> str:

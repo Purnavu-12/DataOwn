@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlparse
 
 from dataown.application.analyze import analyze_sources
 from dataown.application.roots import RootError, Roots
-from dataown.application.studio_view import build_run_view, summarize_run
+from dataown.application.studio_view import add_note, build_run_view, summarize_run
 from dataown.application.verify import verify_run
 
 COOKIE = "dataown_token"
@@ -49,6 +49,15 @@ REPORT_CSP = "sandbox allow-scripts"
 RUN_PATH = re.compile(r"^/api/runs/(?P<id>[^/]+)(?P<tail>/verify)?$")
 REPORT_PATH = re.compile(r"^/runs/(?P<id>[^/]+)/report\.html$")
 JOB_PATH = re.compile(r"^/api/jobs/(?P<id>[0-9a-f]{12})$")
+NOTE_PATH = re.compile(r"^/api/runs/(?P<id>[^/]+)/notes$")
+FILE_PATH = re.compile(r"^/runs/(?P<id>[^/]+)/files/(?P<name>[A-Za-z.-]{1,40})$")
+DOWNLOADS = {
+    "REPORT.md": "text/markdown; charset=utf-8",
+    "graph.json": "application/json",
+    "findings.json": "application/json",
+    "events.jsonl": "application/x-ndjson",
+    "run-manifest.json": "application/json",
+}
 
 
 class Job:
@@ -263,6 +272,36 @@ def make_handler(state: StudioState) -> type[BaseHTTPRequestHandler]:
                     "text/html; charset=utf-8",
                     {"Content-Security-Policy": REPORT_CSP},
                 )
+                return
+            if (m := FILE_PATH.match(path)) and method == "GET":
+                name = m["name"]
+                file = state.roots.run(m["id"]) / name
+                if name not in DOWNLOADS or not file.is_file():
+                    self._error(HTTPStatus.NOT_FOUND, "not a downloadable artifact")
+                    return
+                self._send(
+                    200,
+                    file.read_bytes(),
+                    DOWNLOADS[name],
+                    {"Content-Disposition": f'attachment; filename="{m["id"]}-{name}"'},
+                )
+                return
+            if (m := NOTE_PATH.match(path)) and method == "POST":
+                run_dir = state.roots.run(m["id"])
+                body = self._read_json()
+                if body is None:
+                    return
+                target, text = body.get("target"), body.get("text")
+                if not isinstance(target, str) or not isinstance(text, str):
+                    self._error(HTTPStatus.BAD_REQUEST, "target and text (strings) required")
+                    return
+                try:
+                    with state.lock:
+                        note = add_note(run_dir, target, text)
+                except ValueError as exc:
+                    self._error(HTTPStatus.BAD_REQUEST, str(exc))
+                    return
+                self._json(HTTPStatus.CREATED, note)
                 return
             if m := RUN_PATH.match(path):
                 run_dir = state.roots.run(m["id"])
