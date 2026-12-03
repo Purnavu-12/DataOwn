@@ -23,13 +23,15 @@ from dataown.domain.canonical import canonical_json
 from dataown.domain.models import Confidence, Finding
 from dataown.pipeline.packets import Batch
 
-ANALYST = "deterministic-v4"
+ANALYST = "deterministic-v5"
 NULL_RATE_WARN = 0.2
 DOMINANT_SHARE = 0.5
 OUTLIER_SHARE = 0.01
 STRONG_R = 0.8
 MIN_ROWS_FOR_CORRELATION = 10
 MIN_ROWS_FOR_IDENTIFIER = 20
+MIN_ROWS_FOR_SKEW = 30
+MAX_INFO_PER_TABLE = 20
 ID_HINT = ("id", "key", "code", "sku", "uuid", "guid", "number", "no", "ref")
 MAX_CLAIM_CHARS = 500
 MAX_FINDINGS_PER_BATCH = 20
@@ -124,7 +126,7 @@ def _column(d: dict[str, Any], pid: str) -> list[Finding]:
             )
         )
     q = d.get("quantiles")
-    if d.get("mean") is not None and not identifier:
+    if d.get("mean") is not None and not identifier and d["min"] != d["max"]:
         median_txt = f", median {_fmt(q[1])}" if q else ""
         out.append(
             _finding(
@@ -163,7 +165,13 @@ def _column(d: dict[str, Any], pid: str) -> list[Finding]:
                 )
             )
     sd = d.get("stddev")
-    if q and sd and d.get("mean") is not None and abs(d["mean"] - q[1]) > 0.5 * sd:
+    if (
+        rows >= MIN_ROWS_FOR_SKEW
+        and q
+        and sd
+        and d.get("mean") is not None
+        and abs(d["mean"] - q[1]) > 0.5 * sd
+    ):
         side = "right" if d["mean"] > q[1] else "left"
         out.append(
             _finding(
@@ -336,6 +344,60 @@ def analyze_batch(batch: Batch) -> list[Finding]:
         elif kind == "document":
             findings += _document(d, p.id)
     return findings
+
+
+def compact_findings(
+    per_batch: list[tuple[Batch, list[Finding]]],
+) -> tuple[list[list[Finding]], list[tuple[str, ...]]]:
+    """Keep at most MAX_INFO_PER_TABLE column info findings per table; fold the rest.
+
+    Only severity-0 findings of the deterministic analyst that cite a column packet are
+    foldable; warnings and everything else always pass. Each table gets one roll-up
+    finding, placed in the batch where its first fold happened. It cites every folded
+    packet, so the second result lists, per batch, the cited packets outside that batch;
+    the caller adds them as children of that batch so lineage edges still exist.
+    """
+    kind = {p.id: p.payload["kind"] for b, _ in per_batch for p in b.packets}
+    source = {p.id: str(p.payload["source"]) for b, _ in per_batch for p in b.packets}
+    kept: dict[str, int] = {}
+    folded: dict[str, list[Finding]] = {}
+    home: dict[str, int] = {}
+    out: list[list[Finding]] = []
+    for i, (_, found) in enumerate(per_batch):
+        keep: list[Finding] = []
+        for f in found:
+            pid = f.evidence[0]
+            if f.severity or f.analyst != ANALYST or kind.get(pid) != "column":
+                keep.append(f)
+            elif kept.get(source[pid], 0) < MAX_INFO_PER_TABLE:
+                kept[source[pid]] = kept.get(source[pid], 0) + 1
+                keep.append(f)
+            else:
+                folded.setdefault(source[pid], []).append(f)
+                home.setdefault(source[pid], i)
+        out.append(keep)
+    extra: list[list[str]] = [[] for _ in per_batch]
+    for src, fs in sorted(folded.items()):
+        evidence = tuple(sorted({e for f in fs for e in f.evidence}))
+        claim = (
+            f"{src}: {len(fs):,} more routine facts (ranges and identifiers) on"
+            f" {len(evidence):,} column(s) were folded into this note; they are in the"
+            " evidence packets."
+        )
+        i = home[src]
+        out[i].append(
+            Finding(
+                id=finding_id(claim, evidence),
+                claim=claim,
+                confidence=Confidence.MEASURED,
+                severity=0,
+                evidence=evidence,
+                analyst=ANALYST,
+            )
+        )
+        inside = {p.id for p in per_batch[i][0].packets}
+        extra[i] += [e for e in evidence if e not in inside]
+    return out, [tuple(e) for e in extra]
 
 
 def validate_external(

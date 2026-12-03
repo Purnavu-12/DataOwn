@@ -43,7 +43,7 @@ from dataown.domain.models import (
 from dataown.ingest.discovery import discover
 from dataown.ingest.paths import io_path
 from dataown.lineage.graph import asset_node, compute_root, validate_graph
-from dataown.pipeline.analyst import ANALYST, analyze_batch
+from dataown.pipeline.analyst import ANALYST, analyze_batch, compact_findings
 from dataown.pipeline.local_model import OllamaAnalyst
 from dataown.pipeline.packets import Batch, Packet, document_packets, packets_for, partition
 from dataown.pipeline.synthesis import Level, synthesize, totals_for
@@ -268,6 +268,7 @@ def analyze_sources(
     leaves: list[Level] = []
     model_note: str | None = None
     model_calls = 0
+    analyzed: list[tuple[Batch, list[Finding]]] = []
     for i, b in enumerate(batches):
         found = analyze_batch(b)
         if model is not None and model_note is None:
@@ -303,12 +304,15 @@ def analyze_sources(
                 say(model_note)
             seen = {f.id for f in found}
             found += [f for f in extra if f.id not in seen]
+        analyzed.append((b, found))
+    compacted, folded_evidence = compact_findings(analyzed)
+    for (b, _), found, more in zip(analyzed, compacted, folded_evidence, strict=True):
         ordered = tuple(sorted(found, key=lambda f: (-f.severity, f.claim)))
         srcs = frozenset(p.source_path for p in b.packets)
         leaves.append(
             Level(
                 b.id,
-                tuple(p.id for p in b.packets),
+                (*(p.id for p in b.packets), *more),
                 srcs,
                 ordered,
                 0,
