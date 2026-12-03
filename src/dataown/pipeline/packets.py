@@ -67,6 +67,10 @@ def packets_for(profile: SourceProfile, alias: str, key: str | None = None) -> l
         "columns": len(profile.columns),
         "content": profile.sha256[:16],
     }
+    if profile.encoding_inferred:
+        table["encoding"] = profile.encoding
+    if profile.ragged_rows:
+        table["ragged_rows"] = profile.ragged_rows
     out = [Packet(_pid(table), key, table)]
     for c in profile.columns:
         p: dict[str, Any] = {

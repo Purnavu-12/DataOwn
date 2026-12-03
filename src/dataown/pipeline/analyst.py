@@ -255,6 +255,26 @@ def analyze_batch(batch: Batch) -> list[Finding]:
                     p.id,
                 )
             )
+            if d.get("encoding"):
+                findings.append(
+                    _finding(
+                        f"{d['source']} is not valid UTF-8; it was read as {d['encoding']}."
+                        " Accented characters are wrong if that guess is.",
+                        Confidence.INFERRED,
+                        1,
+                        p.id,
+                    )
+                )
+            if d.get("ragged_rows"):
+                findings.append(
+                    _finding(
+                        f"{d['source']} has {d['ragged_rows']:,} row(s) with a different number"
+                        " of fields than the header; missing cells were left empty.",
+                        Confidence.MEASURED,
+                        2,
+                        p.id,
+                    )
+                )
         elif kind == "column":
             findings += _column(d, p.id)
         elif kind == "correlations":

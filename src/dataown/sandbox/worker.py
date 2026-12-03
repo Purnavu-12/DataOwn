@@ -16,18 +16,20 @@ exception type of a failure is reported, because messages can quote data.
 
 from __future__ import annotations
 
+import codecs
 import csv
+import io
 import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
 
-PROFILER = "duckdb-profile-v3"
+PROFILER = "duckdb-profile-v4"
 DOC_PROFILER = "doc-extract-v1"
 READERS = {
-    "csv": "read_csv({p}, header=true, sample_size=-1, buffer_size={buf})",
-    "tsv": "read_csv({p}, header=true, delim='\t', sample_size=-1, buffer_size={buf})",
+    "csv": "read_csv({p}, header=true, sample_size=-1, buffer_size={buf}{opts})",
+    "tsv": "read_csv({p}, header=true, delim='\t', sample_size=-1, buffer_size={buf}{opts})",
     "json": "read_json_auto({p})",
     "ndjson": "read_json_auto({p}, format='newline_delimited')",
     "parquet": "read_parquet({p})",
@@ -58,9 +60,22 @@ MAX_SECTIONS = 200
 EXCERPT_CHARS = 300
 _WORD = re.compile(r"\w+", re.UNICODE)
 _NUMBER = re.compile(r"(?<![\w.])[-+]?\d[\d,]*(?:\.\d+)?%?(?![\w.])")
+DELIMITERS = (",", ";", "\t", "|")
+_BOMS = (
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+CHUNK = 1 << 20
+csv.field_size_limit(64 * 1024 * 1024)
 
 
 class UnsupportedFormat(Exception):
+    pass
+
+
+class UnsupportedEncoding(Exception):
     pass
 
 
@@ -115,23 +130,120 @@ def csv_buffer(limit: str) -> int:
     return max(2 << 20, min(32 << 20, memory_bytes(limit) // 8))
 
 
-def _load(con: Any, path: str, fmt: str, memory_limit: str = "512MB") -> None:
-    """Materialize the source once into a disk-backed table, so every query scans it cheaply."""
+def _is_utf8(path: str) -> bool:
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        with Path(path).open("rb") as handle:
+            while chunk := handle.read(CHUNK):
+                decoder.decode(chunk)
+        decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _transcode(path: str, codec: str, spill: Path) -> str:
+    """Decode ``path`` strictly with ``codec`` into a UTF-8 file inside the spill folder."""
+    target = spill / "decoded.csv"
+    decoder = codecs.getincrementaldecoder(codec)()
+    with Path(path).open("rb") as src, target.open("wb") as out:
+        while chunk := src.read(CHUNK):
+            out.write(decoder.decode(chunk).encode("utf-8"))
+        out.write(decoder.decode(b"", final=True).encode("utf-8"))
+    return target.as_posix()
+
+
+def _prepare_csv(path: str, spill: Path) -> tuple[str, str, bool]:
+    """Pick how to read a text table: ``(readable path, encoding, guessed)``.
+
+    Order: BOM (UTF-8-SIG, UTF-32, UTF-16), strict UTF-8, then cp1252, then latin-1 (which
+    accepts every byte). A transcoded copy goes to the spill folder; the source is never
+    touched. UTF-16 without a BOM looks like UTF-8 with NUL bytes, so it is refused.
+    """
+    with Path(path).open("rb") as handle:
+        head = handle.read(4096)
+    if head.startswith(codecs.BOM_UTF8):
+        return path, "utf-8-sig", False
+    for bom, codec in _BOMS:
+        if head.startswith(bom):
+            return _transcode(path, codec, spill), codec, False
+    if b"\0" in head:
+        raise UnsupportedEncoding("NUL bytes without a byte-order mark")
+    if _is_utf8(path):
+        return path, "utf-8", False
+    for codec in ("cp1252", "latin-1"):
+        try:
+            return _transcode(path, codec, spill), codec, True
+        except UnicodeDecodeError:
+            continue
+    raise UnsupportedEncoding("undecodable")  # pragma: no cover - latin-1 decodes every byte
+
+
+def _sniff_delimiter(path: str, fmt: str) -> str:
+    """The separator that splits the first record into the most fields; ``,`` on a tie."""
+    if fmt == "tsv":
+        return "\t"
+    with Path(path).open(encoding="utf-8-sig", errors="ignore", newline="") as handle:
+        sample = handle.read(65536)
+    best, width = ",", 0
+    for d in DELIMITERS:
+        try:
+            first = next(csv.reader(io.StringIO(sample, newline=""), delimiter=d), [])
+        except csv.Error:
+            continue
+        if len(first) > width:
+            best, width = d, len(first)
+    return best
+
+
+def _header_width(path: str, delimiter: str) -> int:
+    with Path(path).open(encoding="utf-8-sig", newline="") as handle:
+        return len(next(csv.reader(handle, delimiter=delimiter), []))
+
+
+def _ragged_rows(path: str, delimiter: str) -> int:
+    """Records whose field count differs from the header's."""
+    with Path(path).open(encoding="utf-8-sig", newline="") as handle:
+        rows = (r for r in csv.reader(handle, delimiter=delimiter) if r)
+        width = len(next(rows, []))
+        return sum(1 for r in rows if len(r) != width)
+
+
+def _load(
+    con: Any, path: str, fmt: str, memory_limit: str = "512MB", delimiter: str | None = None
+) -> bool:
+    """Materialize the source once into a disk-backed table, so every query scans it cheaply.
+
+    Returns True when a CSV had to be read tolerantly (short or long rows padded with nulls).
+    """
     import duckdb
 
-    reader = READERS[fmt].format(p=_literal(path), buf=csv_buffer(memory_limit))
+    buf = csv_buffer(memory_limit)
+    reader = READERS[fmt].format(p=_literal(path), buf=buf, opts="")
     if fmt == "parquet":
         con.execute(f"CREATE VIEW src AS SELECT * FROM {reader}")
-        return
+        return False
+    tabular = fmt in ("csv", "tsv")
     try:
         con.execute(f"CREATE TABLE src AS SELECT * FROM {reader}")
+        if not tabular or delimiter is None:
+            return False
+        described = con.execute("DESCRIBE src").fetchall()
+        if len(described) != 1 or _header_width(path, delimiter) <= 1:
+            return False
+        # One column although the header has several fields: the separator was missed.
     except duckdb.InvalidInputException:
-        if fmt not in ("csv", "tsv"):
+        if not tabular:
             raise
-        # Real exports often mix line endings or pad rows. Retry tolerantly; the parent's
-        # independent row count still has to agree before the profile is accepted.
-        con.execute("DROP TABLE IF EXISTS src")
-        con.execute(f"CREATE TABLE src AS SELECT * FROM {reader[:-1]}, strict_mode=false)")
+    # Real exports pad or overflow rows. Retry with the sniffed separator, padding short
+    # rows; the parent recounts rows and ragged rows independently before accepting.
+    opts = ", strict_mode=false, null_padding=true"
+    if fmt == "csv" and delimiter is not None:
+        opts += f", delim={_literal(delimiter)}"
+    con.execute("DROP TABLE IF EXISTS src")
+    tolerant = READERS[fmt].format(p=_literal(path), buf=buf, opts=opts)
+    con.execute(f"CREATE TABLE src AS SELECT * FROM {tolerant}")
+    return True
 
 
 def _column(con: Any, name: str, col_type: str, rows: int, top_k: int) -> dict[str, Any]:
@@ -285,10 +397,19 @@ def run_table(job: dict[str, Any]) -> list[dict[str, Any]]:
     if fmt not in TABLE_FORMATS:
         raise UnsupportedFormat(fmt)
     if fmt != "xlsx":
-        con = _connect(job["path"], spill.as_posix(), mem, threads)
+        path = job["path"]
+        meta: dict[str, Any] = {}
+        delim: str | None = None
+        if fmt in ("csv", "tsv"):
+            path, encoding, guessed = _prepare_csv(path, spill)
+            delim = _sniff_delimiter(path, fmt)
+            meta = {"encoding": encoding, "encoding_inferred": guessed, "delimiter": delim}
+        con = _connect(path, spill.as_posix(), mem, threads)
         try:
-            _load(con, job["path"], fmt, mem)
-            return [_profile_table(con, job, fmt, None)]
+            tolerant = _load(con, path, fmt, mem, delim)
+            if tolerant and delim is not None:
+                meta["ragged_rows"] = _ragged_rows(path, delim)
+            return [_profile_table(con, job, fmt, None) | meta]
         finally:
             con.close()
     profiles = []

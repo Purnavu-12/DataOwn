@@ -4,7 +4,8 @@ Nothing enters the graph or the cache unless it parses as the expected model,
 describes the requested file, satisfies arithmetic invariants and, where an
 independent method exists, agrees with it:
 
-- CSV/TSV: data rows recounted with Python's ``csv`` module;
+- CSV/TSV: data rows and ragged rows recounted with Python's ``csv`` module, strictly, in
+  the encoding the profile claims;
 - XLSX: non-empty rows per sheet recounted with openpyxl in the parent;
 - Markdown/text: words recounted from the raw file;
 - every document: excerpts and headings re-scanned for unredacted identifiers.
@@ -27,14 +28,50 @@ _WORD = re.compile(r"\w+", re.UNICODE)
 _EPS = 1e-6
 
 
-def independent_row_count(path: Path, fmt: str) -> int | None:
-    """Data rows counted by Python's csv module (header excluded). ``None`` if not applicable."""
-    if fmt not in ("csv", "tsv"):
-        return None
-    with path.open(newline="", encoding="utf-8", errors="replace") as handle:
-        reader = csv.reader(handle, delimiter="\t" if fmt == "tsv" else ",")
-        records = sum(1 for row in reader if row)
-    return max(records - 1, 0)
+# Python codecs the worker may report. Anything else is not trusted.
+ENCODINGS = ("utf-8", "utf-8-sig", "utf-16", "utf-32", "cp1252", "latin-1")
+
+
+def independent_csv_counts(
+    path: Path, fmt: str, encoding: str | None = None, delimiter: str | None = None
+) -> tuple[int, int, int]:
+    """``(data rows, rows with another field count than the header, header fields)``.
+
+    Counted with Python's csv module in the encoding the profile claims, strictly: a file
+    that does not decode as claimed raises ``UnicodeDecodeError``.
+    """
+    sep = delimiter or ("\t" if fmt == "tsv" else ",")
+    with path.open(newline="", encoding=encoding or "utf-8-sig", errors="strict") as handle:
+        rows = (row for row in csv.reader(handle, delimiter=sep) if row)
+        width = len(next(rows, []))
+        records = ragged = 0
+        for row in rows:
+            records += 1
+            ragged += len(row) != width
+    return records, ragged, width
+
+
+def _csv_problems(p: SourceProfile, source_path: Path) -> list[str]:
+    if (p.encoding is not None and p.encoding not in ENCODINGS) or (
+        p.delimiter is not None and len(p.delimiter) != 1
+    ):
+        return [f"unsupported encoding: {p.encoding!r}"]
+    try:
+        records, ragged, width = independent_csv_counts(
+            source_path, p.format, p.encoding, p.delimiter
+        )
+    except UnicodeDecodeError:
+        return [f"file does not decode as {p.encoding}"]
+    except csv.Error:
+        return ["file is not readable as delimited text"]
+    problems: list[str] = []
+    if records != p.row_count:
+        problems.append(f"row count {p.row_count} disagrees with independent count {records}")
+    if len(p.columns) == 1 and width > 1:
+        problems.append(f"profile has one column but the header has {width} fields")
+    if p.ragged_rows and ragged != p.ragged_rows:
+        problems.append(f"ragged rows {p.ragged_rows} disagree with independent count {ragged}")
+    return problems
 
 
 def independent_sheet_rows(path: Path) -> dict[str, int]:
@@ -125,11 +162,7 @@ def check_profiles(
         problems.append("duplicate sheets")
     fmt = profiles[0].format
     if fmt in ("csv", "tsv"):
-        recount = independent_row_count(source_path, fmt)
-        if recount != profiles[0].row_count:
-            problems.append(
-                f"row count {profiles[0].row_count} disagrees with independent count {recount}"
-            )
+        problems.extend(_csv_problems(profiles[0], source_path))
     elif fmt == "xlsx":
         expected = independent_sheet_rows(source_path)
         got = {p.sheet or "": p.row_count for p in profiles}

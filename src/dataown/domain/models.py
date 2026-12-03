@@ -128,6 +128,13 @@ class SourceProfile(_Frozen):
     columns: tuple[ColumnProfile, ...]
     correlations: tuple[Correlation, ...] = ()
     profiler: str
+    # csv/tsv only: how the text was decoded (``encoding_inferred`` when guessed, not declared
+    # by a BOM or valid UTF-8), the field separator used, and rows whose field count differed
+    # from the header (padded with empty cells).
+    encoding: str | None = None
+    encoding_inferred: bool = False
+    delimiter: str | None = Field(default=None, max_length=1)
+    ragged_rows: int = Field(default=0, ge=0)
 
 
 class DocumentSection(_Frozen):
