@@ -4,7 +4,8 @@ Security model (the server can start an analysis, so it is treated as privileged
 
 - binds to 127.0.0.1 only;
 - every request except the static shell needs the per-launch token, sent as the
-  ``dataown_token`` cookie (HttpOnly, SameSite=Strict) after opening the printed link;
+  ``dataown_token_<port>`` cookie (HttpOnly, SameSite=Strict) after opening the printed link.
+  Cookies ignore ports, so the per-port name keeps two Studios on one host apart;
 - the ``Host`` header must be the loopback address and port (DNS-rebinding defence);
 - mutating requests must be JSON and carry a matching ``Origin``;
 - analysis paths must resolve inside the configured ``--root`` folders;
@@ -158,7 +159,7 @@ def make_handler(state: StudioState) -> type[BaseHTTPRequestHandler]:
         def _cookie(self) -> str:
             for part in (self.headers.get("Cookie") or "").split(";"):
                 name, _, value = part.strip().partition("=")
-                if name == COOKIE:
+                if name == f"{COOKIE}_{state.port}":
                     return value
             return ""
 
@@ -234,7 +235,7 @@ def make_handler(state: StudioState) -> type[BaseHTTPRequestHandler]:
         def _index(self, query: dict[str, list[str]]) -> None:
             token = (query.get("token") or [""])[0]
             if token and hmac.compare_digest(token.encode(), state.token.encode()):
-                cookie = f"{COOKIE}={state.token}; HttpOnly; SameSite=Strict; Path=/"
+                cookie = f"{COOKIE}_{state.port}={state.token}; HttpOnly; SameSite=Strict; Path=/"
                 self._send(
                     HTTPStatus.FOUND, b"", "text/plain", {"Location": "/", "Set-Cookie": cookie}
                 )
@@ -373,7 +374,7 @@ def serve(
     url = launch_url(state)
     echo(f"DataOwn Studio on http://127.0.0.1:{state.port}  (loopback only)")
     echo(f"Open: {url}")
-    echo("The link carries a one-time token for this launch. Ctrl+C stops the server.")
+    echo("The link carries a per-launch token. Ctrl+C stops the server.")
     if open_browser:
         webbrowser.open(url)
     try:

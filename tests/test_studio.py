@@ -54,7 +54,7 @@ class Client:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         h = {"Host": host or f"127.0.0.1:{self.port}"}
         if cookie:
-            h["Cookie"] = f"dataown_token={self.token}"
+            h["Cookie"] = f"dataown_token_{self.port}={self.token}"
         if body is not None:
             h["Content-Type"] = "application/json"
             h["Origin"] = f"http://127.0.0.1:{self.port}"
@@ -84,7 +84,9 @@ def test_api_requires_the_launch_token(studio: Client, run_id: str) -> None:
     assert studio.req("GET", "/api/runs", cookie=False)[0] == 401
     assert studio.req("GET", f"/api/runs/{run_id}", cookie=False)[0] == 401
     assert studio.req("GET", f"/runs/{run_id}/report.html", cookie=False)[0] == 401
-    bad = studio.req("GET", "/api/runs", cookie=False, headers={"Cookie": "dataown_token=nope"})
+    bad = studio.req(
+        "GET", "/api/runs", cookie=False, headers={"Cookie": f"dataown_token_{studio.port}=nope"}
+    )
     assert bad[0] == 401
 
 

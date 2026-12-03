@@ -24,7 +24,7 @@ it and cannot be taken back:
    refuses the action.
 3. **Human confirmation.** Either:
    - `dataown approve "<run_dir>" <proposal_id>` in the human's own terminal. It refuses to run
-     without an interactive terminal and requires typing a 6-character code; or
+     without an interactive terminal and requires typing the random code it shows; or
    - MCP `execute_action`, marked destructive so the client asks for tool approval, which then
      shows the human an elicitation form asking for the same code. Clients without elicitation
      are refused.

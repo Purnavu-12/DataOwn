@@ -169,7 +169,7 @@ def test_human_accept_with_the_code_executes(
 
     async def human(_ctx: Any, params: Any) -> ElicitResult:
         seen.append(params.message)
-        code = params.message.split("type the code ")[1][:6]
+        code = params.message.split("type the code ")[1][:8]
         return ElicitResult(action="accept", content={"confirmation_code": code})
 
     out = ok(call(root, "execute_action", {"run_id": run, "proposal_id": pid}, human))
@@ -184,7 +184,7 @@ def test_an_agent_guessing_the_code_is_refused(
     run, pid, target = _proposal(root, tmp_path)
 
     async def bad(_ctx: Any, _params: Any) -> ElicitResult:
-        return ElicitResult(action="accept", content={"confirmation_code": "AAAAAA"})
+        return ElicitResult(action="accept", content={"confirmation_code": "AAAAAAAA"})
 
     assert call(root, "execute_action", {"run_id": run, "proposal_id": pid}, bad).is_error
     assert not target.exists()
@@ -208,3 +208,43 @@ def test_bad_model_name_is_an_error_not_a_run(root: Path) -> None:
     result = call(root, "analyze", {"path": "data", "analyst": "ollama:x; http://evil"})
 
     assert result.is_error
+
+
+def test_negative_paging_values_are_refused(root: Path) -> None:
+    assert call(root, "list_runs", {"cursor": -1}).is_error
+    assert call(root, "list_runs", {"limit": -5}).is_error is False  # limit is clamped to 1
+
+
+def test_get_report_refuses_a_negative_offset(root: Path) -> None:
+    run = ok(call(root, "analyze", {"path": "data"}))["run_id"]
+
+    assert call(root, "get_report", {"run_id": run, "offset": -1}).is_error
+    assert not call(root, "get_report", {"run_id": run, "offset": 0}).is_error
+
+
+def test_run_id_with_a_trailing_newline_is_refused_without_echo(root: Path) -> None:
+    run = ok(call(root, "analyze", {"path": "data"}))["run_id"]
+
+    result = call(root, "verify", {"run_id": run + "\n"})
+
+    assert result.is_error
+    assert run not in json.dumps([c.model_dump() for c in result.content])
+
+
+def test_propose_action_refuses_a_target_the_policy_forbids(
+    root: Path, tmp_path: Path, allow_exports: None
+) -> None:
+    run = ok(call(root, "analyze", {"path": "data"}))["run_id"]
+    fid = ok(call(root, "list_findings", {"run_id": run}))["findings"][0]["id"]
+    out = call(
+        root,
+        "propose_action",
+        {
+            "run_id": run,
+            "kind": "export_csv",
+            "finding_ids": [fid],
+            "target": str(tmp_path / "no.csv"),
+        },
+    )
+
+    assert out.is_error
