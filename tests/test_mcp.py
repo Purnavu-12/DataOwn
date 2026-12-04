@@ -13,7 +13,8 @@ import pytest
 from mcp import Client, StdioServerParameters
 from mcp.types import ElicitResult
 
-from dataown.interfaces.mcp.server import MAX_RESULT_BYTES, build_server
+from dataown.actions import service as actions
+from dataown.interfaces.mcp.server import MAX_RESULT_BYTES, Approval, build_server
 
 
 @pytest.fixture
@@ -248,3 +249,8 @@ def test_propose_action_refuses_a_target_the_policy_forbids(
     )
 
     assert out.is_error
+
+
+def test_approval_form_states_the_real_code_length() -> None:
+    hint = Approval.model_fields["confirmation_code"].description or ""
+    assert f"{actions.CODE_LENGTH}-character" in hint

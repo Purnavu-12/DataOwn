@@ -115,7 +115,9 @@ class Roots(BaseRoots):
 class Approval(BaseModel):
     """Elicitation form shown to the human before an irreversible action."""
 
-    confirmation_code: str = Field(description="Type the 6-character code shown in the message")
+    confirmation_code: str = Field(
+        description=f"Type the {actions.CODE_LENGTH}-character code shown in the message"
+    )
 
 
 def build_server(roots: list[Path]) -> MCPServer:
