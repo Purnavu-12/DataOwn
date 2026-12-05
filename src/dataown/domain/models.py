@@ -99,6 +99,8 @@ class ColumnProfile(_Frozen):
     type: str
     null_count: int = Field(ge=0)
     distinct_approx: int = Field(ge=0)
+    # True when distinct_approx is count(DISTINCT), not a HyperLogLog estimate.
+    distinct_exact: bool = False
     min: str | None = None
     max: str | None = None
     mean: float | None = None
@@ -146,6 +148,9 @@ class SourceProfile(_Frozen):
     decimal_comma: tuple[str, ...] = ()
     # the first row looked like data, so column names were replaced by ``column-N``
     header_looks_like_data: bool = False
+    # Extra copies of a row that already appears, from an exact GROUP BY.
+    # None means the table was over the exact-check budget. 0 means every row is unique.
+    duplicate_extra_rows: int | None = Field(default=None, ge=0)
 
     @property
     def total_columns(self) -> int:

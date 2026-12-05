@@ -111,31 +111,49 @@ def render_analysis_report(
         "Sensitive columns keep counts only and document excerpts are redacted.",
         "This file is local: it names files by path. Share `report.html` instead.",
         "",
+        "## How to read this",
+        "",
+        "MEASURED was counted from the file. INFERRED is a rule, not a proof.",
+        "EXTRACTED was taken from a document. A correlation is an association, not a cause.",
+        "Warnings come first. Routine ranges and clean checks come last.",
+        "",
         "## Findings",
         "",
     ]
+    bands = (
+        ("Needs a look", [f for f in findings if f.severity >= 2]),
+        ("Signals", [f for f in findings if f.severity == 1]),
+        ("Routine profile", [f for f in findings if f.severity == 0]),
+    )
     if not findings:
         lines.append("No findings.")
-    for f in findings:
-        cites = ", ".join(f"`{e}`" for e in f.evidence)
-        lines.append(
-            f"- **{SEVERITY[f.severity]}** [{f.confidence.value}] {_escape(f.claim)}"
-            f" (evidence {cites})"
-        )
+    for title, group in bands:
+        if not group:
+            continue
+        lines += ["", f"### {title}", ""]
+        for f in group:
+            cites = ", ".join(f"`{e}`" for e in f.evidence)
+            lines.append(
+                f"- **{SEVERITY[f.severity]}** [{f.confidence.value}] {_escape(f.claim)}"
+                f" (evidence {cites})"
+            )
     if tables:
         lines += [
             "",
             "## Tables",
             "",
-            "| Alias | Path | Sheet | Rows | Columns | Sensitive columns |",
-            "|---|---|---|---:|---:|---|",
+            "| Alias | Path | Sheet | Rows | Columns | Repeated rows | Sensitive columns |",
+            "|---|---|---|---:|---:|---:|---|",
         ]
         for key in sorted(tables):
             t = tables[key]
             sens = ", ".join(c.name for c in t.columns if c.sensitive) or "none"
+            repeated = (
+                "not checked" if t.duplicate_extra_rows is None else f"{t.duplicate_extra_rows:,}"
+            )
             lines.append(
                 f"| {aliases[t.path]} | {_escape(t.path)} | {_escape(t.sheet or '')}"
-                f" | {t.row_count:,} | {t.total_columns} | {_escape(sens)} |"
+                f" | {t.row_count:,} | {t.total_columns} | {repeated} | {_escape(sens)} |"
             )
     if documents:
         lines += [

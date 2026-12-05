@@ -20,6 +20,9 @@ from dataown.domain.models import DocumentProfile, SourceProfile
 
 ALLOWED_FAN_IN = (5, 10)
 DEFAULT_TOKEN_BUDGET = 2000
+# Kept equal to sandbox.worker and analytics.verify_profile. A test asserts that.
+EXACT_DUPLICATE_MAX_ROWS = 250_000
+EXACT_DUPLICATE_MAX_CELLS = 8_000_000
 
 
 def estimate_tokens(payload: dict[str, Any]) -> int:
@@ -79,6 +82,13 @@ def packets_for(profile: SourceProfile, alias: str, key: str | None = None) -> l
         table["decimal_comma"] = list(profile.decimal_comma)
     if profile.ragged_rows:
         table["ragged_rows"] = profile.ragged_rows
+    if profile.duplicate_extra_rows is not None:
+        table["duplicate_extra_rows"] = profile.duplicate_extra_rows
+    elif (
+        profile.row_count > EXACT_DUPLICATE_MAX_ROWS
+        or profile.row_count * max(profile.total_columns, 1) > EXACT_DUPLICATE_MAX_CELLS
+    ):
+        table["duplicates_unchecked"] = True
     out = [Packet(_pid(table), key, table)]
     for c in profile.columns:
         p: dict[str, Any] = {
@@ -90,6 +100,7 @@ def packets_for(profile: SourceProfile, alias: str, key: str | None = None) -> l
             "rows": profile.row_count,
             "nulls": c.null_count,
             "distinct": c.distinct_approx,
+            "distinct_exact": c.distinct_exact,
         }
         if c.sensitive:
             p["sensitive"] = c.sensitive_reason

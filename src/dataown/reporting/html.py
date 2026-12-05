@@ -20,6 +20,7 @@ from typing import Any
 
 from dataown import __version__
 from dataown.domain.models import (
+    ColumnProfile,
     DocumentProfile,
     Finding,
     LineageGraph,
@@ -118,10 +119,15 @@ ol.events li.now{color:var(--accent)}ol.events li.later{opacity:.4}
 .integrity{font-family:var(--mono);font-size:.8rem;word-break:break-all}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 footer{margin-top:64px;font-size:.8rem;color:var(--muted);border-top:1px solid var(--rule);padding-top:12px}
+.reading{max-width:68ch;margin:8px 0 0;padding-left:1.1rem}.reading li{margin:.35rem 0}
+h3.band{font-size:1.05rem;margin:22px 0 8px}h3.band span{font-family:var(--mono);font-size:.72rem;color:var(--muted);font-weight:400;margin-left:.6rem}
+details.routine{margin-top:18px}details.routine > summary{cursor:pointer;font-family:var(--serif);font-size:1.05rem}
+table.cols td.num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:.8rem}
+.shape{font-family:var(--mono);font-size:.68rem;letter-spacing:.04em;text-transform:uppercase;color:var(--blue)}.figures b{font-variant-numeric:tabular-nums}
 @media (max-width:640px){main{padding:24px 16px}h1{font-size:1.9rem}
 ol.findings li{grid-template-columns:2.4rem 1fr}ol.findings li .sev{grid-column:2}ol.events{columns:1}}
 @media print{body{background:none}.lineage{max-height:none;overflow:visible}.timeline,.filters{display:none}
-.card{break-inside:avoid}}
+.card{break-inside:avoid}details.routine,details.routine > *{display:block!important}}
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 """
 
@@ -395,29 +401,76 @@ def _redact_event(ev: dict[str, Any], labels: dict[str, str]) -> dict[str, Any]:
     return {"seq": ev.get("seq"), "type": ev.get("type"), "at": ev.get("at"), "data": data}
 
 
+def _pct(part: int, whole: int) -> str:
+    if not whole or part == 0:
+        return "0%"
+    share = part / whole
+    if share < 0.001:
+        return "<0.1%"
+    return f"{share:.1%}" if share < 0.1 else f"{share:.0%}"
+
+
+def _shape(column: ColumnProfile, rows: int) -> str:
+    """A column's role, in words. Color is not the signal."""
+    non_null = rows - column.null_count
+    if column.sensitive:
+        return "withheld"
+    if non_null == 0:
+        return "empty"
+    if column.distinct_exact and column.distinct_approx == 1:
+        return "constant"
+    numeric = column.type.upper().startswith(("DOUBLE", "FLOAT", "REAL", "DECIMAL"))
+    if (
+        column.distinct_exact
+        and not column.null_count
+        and column.distinct_approx == rows
+        and rows >= 20
+        and not numeric
+    ):
+        return "candidate key"
+    if rows and column.null_count / rows >= 0.2:
+        return "mostly empty"
+    return ""
+
+
 def _table_card(key: str, t: SourceProfile, name: str, idx: int) -> str:
+    del key
     title = name + (f" · sheet {escape(t.sheet)}" if t.sheet else "")
     charts = "".join(c.html(f"ch-{idx}-{i}") for i, c in enumerate(charts_for_table(t)))
     rows = []
     for c in t.columns:
         tag = ' <span class="tag">withheld</span>' if c.sensitive else ""
+        shape = _shape(c, t.row_count)
+        shape_html = (
+            f'<span class="shape">{escape(shape)}</span>' if shape and not c.sensitive else ""
+        )
         rng = "" if c.sensitive or c.min is None else f"{c.min} … {c.max}"
         q = "" if c.quantiles is None else " / ".join(f"{v:,.4g}" for v in c.quantiles)
+        approx = "" if c.distinct_exact or c.sensitive else " ~"
         rows.append(
             f"<tr><td><code>{escape(c.name)}</code>{tag}</td><td>{escape(c.type)}</td>"
-            f"<td>{c.null_count:,}</td><td>{c.distinct_approx:,}</td>"
+            f'<td class="num">{c.null_count:,} ({_pct(c.null_count, t.row_count)})</td>'
+            f'<td class="num">{c.distinct_approx:,}{approx}</td>'
             f"<td>{escape(rng[:60])}</td><td>{escape(q)}</td>"
-            f"<td>{'' if c.outliers is None else f'{c.outliers:,}'}</td></tr>"
+            f'<td class="num">{"" if c.outliers is None else f"{c.outliers:,}"}</td>'
+            f"<td>{shape_html}</td></tr>"
         )
+    repeated = t.duplicate_extra_rows
+    if repeated is None:
+        dup = "repeated rows not checked"
+    elif repeated == 0:
+        dup = "no repeated rows"
+    else:
+        dup = f"{repeated:,} repeated row(s)"
     return (
         f'<article class="card" id="t-{idx}"><header><h3>{title}</h3>'
         f'<span class="mono muted">{t.format} · {t.row_count:,} rows · '
-        f"{t.total_columns} columns</span></header>"
+        f"{t.total_columns} columns · {dup}</span></header>"
         f'<div class="charts">{charts or "<p class=muted>No chartable columns.</p>"}</div>'
         '<div class="tablewrap"><table class="cols"><thead><tr><th>Column</th>'
         "<th>Type</th><th>Empty</th>"
-        "<th>Distinct</th><th>Range</th><th>p25 / p50 / p75</th><th>Outliers</th></tr></thead>"
-        f"<tbody>{''.join(rows)}</tbody></table></div></article>"
+        "<th>Distinct</th><th>Range</th><th>p25 / p50 / p75</th><th>Outliers</th>"
+        f"<th>Shape</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div></article>"
     )
 
 
@@ -473,22 +526,59 @@ def render_html(
     lineage_svg, holders = _lineage(graph, labels)
     by_sev = {k: sum(1 for f in findings if f.severity == k) for k in range(4)}
     serious = [f for f in findings if f.severity >= 2]
-    lead = f"{len(serious)} finding(s) need attention" if serious else "No warnings were raised"
-    brief = (
-        f"{lead} across {len(tables)} table(s) and {len(documents)} document(s), "
-        f"covering {totals.get('rows', 0):,} rows. "
-        f"{len(quarantined)} file(s) could not be read safely and are listed below. "
-        "Every figure here is computed by DataOwn, not estimated by a model."
-    )
-    items = []
-    for i, f in enumerate(findings):
+
+    def _li(i: int, f: Finding) -> str:
         claim = _display_label(f.claim, labels)
-        items.append(
+        return (
             f'<li tabindex="0" data-f="{escape(f.id)}" data-n="{i + 1}" '
             f'data-sev="{f.severity}"><span class="sev sev-{f.severity}">'
             f"{SEVERITY[f.severity]}</span><span>{escape(claim)}"
             f'<span class="conf">{f.confidence.value}</span></span></li>'
         )
+
+    def _group(title: str, group: list[tuple[int, Finding]], empty: str) -> str:
+        body = (
+            f'<ol class="findings">{"".join(_li(i, f) for i, f in group)}</ol>'
+            if group
+            else f'<p class="muted">{empty}</p>'
+        )
+        return f'<h3 class="band">{title}<span>{len(group)}</span></h3>{body}'
+
+    indexed = list(enumerate(findings))
+    warns = [(i, f) for i, f in indexed if f.severity >= 2]
+    notes = [(i, f) for i, f in indexed if f.severity == 1]
+    routine = [(i, f) for i, f in indexed if f.severity == 0]
+    findings_html = _group("Needs a look", warns, "No warnings.") + _group(
+        "Signals", notes, "No notes."
+    )
+    if routine:
+        opened = "" if warns or notes else " open"
+        findings_html += (
+            f'<details class="routine"{opened}><summary>Routine profile'
+            f"<span> {len(routine)} column ranges, sizes and clean checks</span></summary>"
+            f'<ol class="findings">{"".join(_li(i, f) for i, f in routine)}</ol></details>'
+        )
+    elif not findings:
+        findings_html += "<p>No findings.</p>"
+    lead = (
+        f"{len(serious)} finding(s) need attention."
+        if serious
+        else "Nothing in this run rose to a warning."
+    )
+    brief_html = (
+        f"<p>{escape(lead)} Every figure is computed by DataOwn, not estimated by a model.</p>"
+        "<ul class=reading>"
+        f"<li><b>Coverage.</b> {totals.get('rows', 0):,} rows in {len(tables)} table(s) and "
+        f"{len(documents)} document(s), from {len(assets)} file(s). "
+        f"{len(quarantined)} file(s) could not be read.</li>"
+        f"<li><b>Quality.</b> {by_sev[2] + by_sev[3]} warning(s), {by_sev[1]} note(s), "
+        f"and {by_sev[0]} routine fact(s). Routine facts stay collapsed so they do not "
+        "crowd the warnings. A source card states whether its rows repeat.</li>"
+        "<li><b>How to read a claim.</b> MEASURED was counted from the file. INFERRED is a "
+        "rule, not a proof. EXTRACTED was taken from a document. A correlation is an "
+        "association, not a cause. A distinct count with a tilde is an estimate.</li>"
+        "</ul>"
+    )
     cards = []
     for idx, key in enumerate(sorted(tables)):
         cards.append(_table_card(key, tables[key], labels.get(tables[key].path, "source"), idx))
@@ -558,17 +648,16 @@ def render_html(
 <span>fan-in {fan_in}</span>{stamp}</div>
 <div class="figures">{figures}</div></header>
 
-<section><h2><span class="no">01</span>Brief</h2><p class="brief">{escape(brief)}</p>
+<section><h2><span class="no">01</span>Brief</h2><div class="brief">{brief_html}</div>
 <p class="muted">{escape(names_note)}</p></section>
-
 <section><h2><span class="no">02</span>Findings</h2>
 <div class="filters" role="group" aria-label="Filter by severity">
 <button data-min="0" aria-pressed="true">all</button><button data-min="1" aria-pressed="false">notes+</button>
 <button data-min="2" aria-pressed="false">warnings+</button></div>
-<ol class="findings">{"".join(items) or "<li>No findings.</li>"}</ol>
-<p class="muted">Select a finding to trace it through the lineage graph.</p></section>
-
-<section><h2><span class="no">03</span>Lineage &amp; timeline</h2>
+{findings_html}
+<p class="muted">Select a finding to trace it through the lineage graph. The word next to each claim is its level; color repeats it and is not the only signal.</p></section>
+<section><h2><span class="no">03</span>Sources</h2><div class="sources">{"".join(cards) or "<p class=muted>No tables or documents were extracted.</p>"}</div></section>
+<section><h2><span class="no">04</span>Lineage &amp; timeline</h2>
 <div class="legend"><span id="lin-readout" aria-live="polite">Select a finding or a node to trace it.</span>
 <span>{len(graph.nodes):,} nodes · evidence packets folded into batches</span></div>
 <div class="lineage">{lineage_svg}</div>
@@ -578,8 +667,6 @@ def render_html(
 <div id="frame" class="frame">Showing the finished run. Drag or press Play to replay it frame by frame.</div>
 <div id="live" class="sr" aria-live="polite"></div>
 <ol class="events">{ev_items}</ol></section>
-
-<section><h2><span class="no">04</span>Sources</h2><div class="sources">{"".join(cards) or "<p class=muted>No tables or documents were extracted.</p>"}</div></section>
 
 <section><h2><span class="no">05</span>Quarantined &amp; changes</h2>
 {f"<ul>{q_rows}</ul>" if q_rows else "<p class=muted>Nothing was quarantined.</p>"}

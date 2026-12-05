@@ -16,6 +16,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,9 @@ _EPS = 1e-6
 
 # Python codecs the worker may report. Anything else is not trusted.
 ENCODINGS = ("utf-8", "utf-8-sig", "utf-16", "utf-32", "cp1252", "latin-1")
+# Same budget as the sandbox. Over it, duplicate_extra_rows stays unset on purpose.
+EXACT_DUPLICATE_MAX_ROWS = 250_000
+EXACT_DUPLICATE_MAX_CELLS = 8_000_000
 
 
 def independent_csv_counts(
@@ -50,6 +54,24 @@ def independent_csv_counts(
             records += 1
             ragged += len(row) != width
     return records, ragged, width
+
+
+def _over_exact_budget(rows: int, columns: int) -> bool:
+    return rows > EXACT_DUPLICATE_MAX_ROWS or rows * max(columns, 1) > EXACT_DUPLICATE_MAX_CELLS
+
+
+def independent_csv_duplicate_extra(
+    path: Path, fmt: str, encoding: str | None = None, delimiter: str | None = None
+) -> int:
+    """Extra copies of a record, counted from the file text and padded to the header width."""
+    sep = delimiter or ("\t" if fmt == "tsv" else ",")
+    with path.open(newline="", encoding=encoding or "utf-8-sig", errors="strict") as handle:
+        rows = (row for row in csv.reader(handle, delimiter=sep) if row)
+        width = len(next(rows, []))
+        counts: Counter[tuple[str, ...]] = Counter()
+        for row in rows:
+            counts[tuple((row + [""] * width)[:width])] += 1
+    return sum(c - 1 for c in counts.values() if c > 1)
 
 
 def independent_ndjson_counts(path: Path) -> tuple[int, int]:
@@ -101,6 +123,7 @@ def _csv_problems(p: SourceProfile, source_path: Path) -> list[str]:
         problems.append(f"profile has one column but the header has {width} fields")
     if p.ragged_rows and ragged != p.ragged_rows:
         problems.append(f"ragged rows {p.ragged_rows} disagree with independent count {ragged}")
+    problems.extend(_duplicate_problems(p, source_path))
     return problems
 
 
@@ -121,6 +144,26 @@ def independent_sheet_rows(path: Path) -> dict[str, int]:
         return counts
     finally:
         book.close()
+
+
+def _duplicate_problems(p: SourceProfile, source_path: Path) -> list[str]:
+    """The duplicate count must fit in the table, and must match a second count on CSV."""
+    measured = p.duplicate_extra_rows
+    problems: list[str] = []
+    cap = max(p.row_count - 1, 0)
+    if measured is not None and measured > cap:
+        problems.append(f"duplicate rows {measured} exceed {cap}")
+    within = p.format in ("csv", "tsv") and not _over_exact_budget(p.row_count, p.total_columns)
+    if within and measured is None:
+        problems.append("duplicate rows were not measured")
+    if within and measured is not None and not p.decimal_comma:
+        try:
+            got = independent_csv_duplicate_extra(source_path, p.format, p.encoding, p.delimiter)
+        except (UnicodeDecodeError, csv.Error):
+            return problems
+        if got != measured:
+            problems.append(f"duplicate rows {measured} disagree with independent count {got}")
+    return problems
 
 
 def _table_problems(p: SourceProfile) -> list[str]:

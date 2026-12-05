@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-PROFILER = "duckdb-profile-v7"
+PROFILER = "duckdb-profile-v8"
 DOC_PROFILER = "doc-extract-v1"
 READERS = {
     "csv": "read_csv({p}, header=true, sample_size=-1, buffer_size={buf}{opts})",
@@ -57,6 +57,10 @@ MAX_MONTHS = 120
 MAX_CORR_COLUMNS = 12
 MAX_COLUMNS = 500
 MAX_TYPE_CHARS = 200
+# Exact duplicate rows and exact distinct counts stay inside this budget.
+# Above it, distinct counts are approximate and duplicate rows are not claimed.
+EXACT_DUPLICATE_MAX_ROWS = 250_000
+EXACT_DUPLICATE_MAX_CELLS = 8_000_000
 OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 MAX_SECTIONS = 200
 EXCERPT_CHARS = 300
@@ -259,8 +263,10 @@ def _column(con: Any, name: str, col_type: str, rows: int, top_k: int) -> dict[s
     upper = col_type.upper()
     numeric = upper.startswith(NUMERIC)
     temporal = upper.startswith(TEMPORAL)
+    distinct_exact = rows <= EXACT_DUPLICATE_MAX_ROWS
+    distinct_sql = f"count(DISTINCT {q})" if distinct_exact else f"approx_count_distinct({q})"
     nulls, distinct, lo, hi = con.execute(
-        f"SELECT count(*) - count({q}), approx_count_distinct({q}),"
+        f"SELECT count(*) - count({q}), {distinct_sql},"
         f" min({q})::VARCHAR, max({q})::VARCHAR FROM src"
     ).fetchone()
     top = con.execute(
@@ -284,6 +290,7 @@ def _column(con: Any, name: str, col_type: str, rows: int, top_k: int) -> dict[s
         "type": col_type,
         "null_count": int(nulls),
         "distinct_approx": min(int(distinct), non_null),
+        "distinct_exact": distinct_exact,
         "sensitive": reason is not None,
         "sensitive_reason": reason,
     }
@@ -331,6 +338,33 @@ def _column(con: Any, name: str, col_type: str, rows: int, top_k: int) -> dict[s
     return out
 
 
+def _over_exact_budget(rows: int, columns: int) -> bool:
+    return rows > EXACT_DUPLICATE_MAX_ROWS or rows * max(columns, 1) > EXACT_DUPLICATE_MAX_CELLS
+
+
+def _duplicate_extra_rows(con: Any, rows: int, columns: int) -> int | None:
+    """Rows beyond the first copy of each distinct record. None when unchecked.
+
+    Group by every column. ``GROUP BY ALL`` cannot be used here: the only selected
+    expression is ``count(*)``, so ALL would mean one group for the whole table.
+    A hash would be smaller and could collide, which would invent or hide a duplicate,
+    so a table over the budget is left unmeasured.
+    """
+    if rows < 2:
+        return 0
+    if columns == 0 or _over_exact_budget(rows, columns):
+        return None
+    names = [str(row[0]) for row in con.execute("DESCRIBE src").fetchall()]
+    if not names:
+        return None
+    grouped = ", ".join(_quote(name) for name in names)
+    extra = con.execute(
+        "SELECT coalesce(sum(c - 1), 0)::BIGINT FROM ("
+        f"SELECT count(*)::BIGINT AS c FROM src GROUP BY {grouped} HAVING count(*) > 1)"
+    ).fetchone()[0]
+    return int(extra)
+
+
 def _correlations(con: Any, columns: list[dict[str, Any]]) -> list[dict[str, Any]]:
     nums = [c["name"] for c in columns if c.get("quantiles") is not None][:MAX_CORR_COLUMNS]
     pairs = [(a, b) for i, a in enumerate(nums) for b in nums[i + 1 :]]
@@ -356,6 +390,7 @@ def _profile_table(con: Any, job: dict[str, Any], fmt: str, sheet: str | None) -
     # Type strings of deeply nested JSON can run to thousands of characters.
     columns = [_column(con, str(n), str(t)[:MAX_TYPE_CHARS], rows, top_k) for n, t, *_ in described]
     corr = _correlations(con, columns)
+    duplicate_extra = _duplicate_extra_rows(con, rows, len(every))
     # Headers can hold personal data (a data row read as the header). Queries above used the
     # real names; everything that leaves the sandbox gets the safe label.
     labels, header_is_data = header_labels([c["name"] for c in columns])
@@ -376,6 +411,7 @@ def _profile_table(con: Any, job: dict[str, Any], fmt: str, sheet: str | None) -
         "correlations": corr,
         "profiler": PROFILER,
         "header_looks_like_data": header_is_data,
+        "duplicate_extra_rows": duplicate_extra,
     }
 
 

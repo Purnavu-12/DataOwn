@@ -21,9 +21,13 @@ from typing import Any
 
 from dataown.domain.canonical import canonical_json
 from dataown.domain.models import Confidence, Finding
-from dataown.pipeline.packets import Batch
+from dataown.pipeline.packets import (
+    EXACT_DUPLICATE_MAX_CELLS,
+    EXACT_DUPLICATE_MAX_ROWS,
+    Batch,
+)
 
-ANALYST = "deterministic-v5"
+ANALYST = "deterministic-v6"
 NULL_RATE_WARN = 0.2
 DOMINANT_SHARE = 0.5
 OUTLIER_SHARE = 0.01
@@ -51,6 +55,16 @@ def _finding(claim: str, confidence: Confidence, severity: int, pid: str) -> Fin
         evidence=(pid,),
         analyst=ANALYST,
     )
+
+
+def _shown(value: object) -> str:
+    text = str(value).replace("\n", " ").strip()
+    return text if len(text) <= 40 else text[:39] + "\u2026"
+
+
+def _bound(value: object) -> str:
+    number = _float(value)
+    return _fmt(number) if number is not None else str(value)
 
 
 def _fmt(x: float) -> str:
@@ -115,7 +129,26 @@ def _column(d: dict[str, Any], pid: str) -> list[Finding]:
             )
         )
     top = d.get("top") or []
-    if top and non_null >= 4 and top[0][1] / non_null >= DOMINANT_SHARE and d["distinct"] > 1:
+    constant = (
+        d.get("distinct_exact") is not False and non_null >= 2 and d["distinct"] == 1 and bool(top)
+    )
+    if constant:
+        shown = _shown(top[0][0])
+        if nulls == 0:
+            claim = f"{name} is constant: all {rows:,} rows are '{shown}'."
+        else:
+            claim = (
+                f"{name} has only one filled value, '{shown}', and is empty in"
+                f" {nulls:,} of {rows:,} rows."
+            )
+        out.append(_finding(claim, M, 1, pid))
+    if (
+        not constant
+        and top
+        and non_null >= 4
+        and top[0][1] / non_null >= DOMINANT_SHARE
+        and d["distinct"] > 1
+    ):
         out.append(
             _finding(
                 f"{name}: '{top[0][0]}' accounts for {top[0][1] / non_null:.0%}"
@@ -128,10 +161,11 @@ def _column(d: dict[str, Any], pid: str) -> list[Finding]:
     q = d.get("quantiles")
     if d.get("mean") is not None and not identifier and d["min"] != d["max"]:
         median_txt = f", median {_fmt(q[1])}" if q else ""
+        lo_txt = _bound(d["min"]) if q else str(d["min"])
+        hi_txt = _bound(d["max"]) if q else str(d["max"])
         out.append(
             _finding(
-                f"{name} ranges from {d['min']} to {d['max']} (mean {_fmt(d['mean'])}"
-                f"{median_txt}).",
+                f"{name} ranges from {lo_txt} to {hi_txt} (mean {_fmt(d['mean'])}{median_txt}).",
                 M,
                 0,
                 pid,
@@ -325,6 +359,42 @@ def analyze_batch(batch: Batch) -> list[Finding]:
                         p.id,
                     )
                 )
+            extra = d.get("duplicate_extra_rows")
+            rows = int(d["rows"])
+            if isinstance(extra, int) and not isinstance(extra, bool) and rows >= 2:
+                if extra == 0:
+                    findings.append(
+                        _finding(
+                            f"{d['source']} has no repeated rows ({rows:,} distinct records).",
+                            Confidence.MEASURED,
+                            0,
+                            p.id,
+                        )
+                    )
+                else:
+                    share = extra / rows
+                    share_txt = "<0.1%" if share < 0.001 else f"{share:.1%}"
+                    findings.append(
+                        _finding(
+                            f"{d['source']} repeats itself: {extra:,} row(s) ({share_txt}) are"
+                            " copies of an earlier row. Totals that assume one row per record"
+                            " will be high.",
+                            Confidence.MEASURED,
+                            2 if share >= 0.01 or extra >= 3 else 1,
+                            p.id,
+                        )
+                    )
+            elif d.get("duplicates_unchecked"):
+                findings.append(
+                    _finding(
+                        f"{d['source']} was not checked for repeated rows. The exact check"
+                        f" stops at {EXACT_DUPLICATE_MAX_ROWS:,} rows or"
+                        f" {EXACT_DUPLICATE_MAX_CELLS:,} cells, whichever comes first.",
+                        Confidence.INFERRED,
+                        1,
+                        p.id,
+                    )
+                )
         elif kind == "column":
             findings += _column(d, p.id)
         elif kind == "correlations":
@@ -335,7 +405,9 @@ def analyze_batch(batch: Batch) -> list[Finding]:
                     direction = "rise together" if r > 0 else "move in opposite directions"
                     findings.append(
                         _finding(
-                            f"{d['source']}.{a} and {d['source']}.{b} {direction} (r = {r:.2f}).",
+                            f"{d['source']}.{a} and {d['source']}.{b} {direction}"
+                            f" (r = {r:.2f}, n = {int(d['rows']):,})."
+                            " This is an association, not a cause.",
                             Confidence.MEASURED,
                             1,
                             p.id,

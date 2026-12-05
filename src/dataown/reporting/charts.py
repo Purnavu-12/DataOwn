@@ -105,7 +105,7 @@ def histogram(name: str, col: ColumnProfile) -> Chart:
     desc = f"Distribution of {name}: {total:,} values from {_num(lo)} to {_num(hi)}."
     return Chart(
         "histogram",
-        f"{name}: distribution",
+        f"{name}: distribution (n={total:,})",
         _svg(name, desc, _axis(peak) + "".join(bars) + labels),
         [(f"{_num(a)} to {_num(b)}", f"{n:,}") for a, b, n in bins],
     )
@@ -130,10 +130,14 @@ def monthly(name: str, col: ColumnProfile) -> Chart:
         f"{escape(months[-1][0])}</text>"
     )
     body = _axis(peak) + f'<path class="area" d="{area}"/><path class="line" d="{path}"/>' + dots
-    desc = f"Rows per month for {name}, {months[0][0]} to {months[-1][0]}, peak {peak:,}."
+    covered = sum(c for _, c in months)
+    desc = (
+        f"Rows per month for {name}, {months[0][0]} to {months[-1][0]},"
+        f" {covered:,} rows, peak {peak:,}."
+    )
     return Chart(
         "monthly",
-        f"{name}: rows per month",
+        f"{name}: rows per month (n={covered:,})",
         _svg(name, desc, body + labels),
         [(m, f"{c:,}") for m, c in months],
     )
@@ -204,7 +208,7 @@ def donut(name: str, items: list[tuple[str, int]]) -> Chart:
     desc = f"Share of {name}: " + ", ".join(f"{a} {n / total:.0%}" for a, n in items) + "."
     return Chart(
         "donut",
-        f"{name}: share of rows",
+        f"{name}: share of {total:,} filled values",
         _svg(name, desc, "".join(segs + legend)),
         [(a, f"{n:,} ({n / total:.0%})") for a, n in items],
     )

@@ -1,6 +1,7 @@
 # Current Project State
 
-- **Updated:** 2026-12-03
+- **Updated:** 2026-12-04
+- **Accuracy:** exact duplicate-row counts and exact distinct counts under a stated budget (`design-notes/0009-accuracy-and-report.md`). The report leads with warnings, names `n` on charts, and collapses routine ranges.
 - **Phase:** Roadmap slices 1-8 and 10 done, plus Excel, watch, local model and long paths.
   Studio (slice 9) done. Remaining: OCR, desktop shell.
 - **Workspace:** `d:\DataOwn`
@@ -62,3 +63,4 @@
 
 OCR for scanned PDFs as an optional, sandboxed extra; or Studio editing (finding notes saved in the run
 annex, never in committed artifacts). Decide with the owner first.
+Still open from the audit, not this slice: Excel formula cells with no cached value (A12), and whether an agent may run a fixed aggregate menu (A24, owner decision).
